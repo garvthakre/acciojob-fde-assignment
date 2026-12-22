@@ -7,6 +7,8 @@ import { NdrIngestionService } from "./ingestion/ndr-ingestion-service.js";
 import { NdrInboxRepository } from "./ingestion/ndr-inbox-repository.js";
 import { TmsClient } from "./tms/tms-client.js";
 import { customerChatPage } from "./web/customer-chat-page.js";
+import { opsConsolePage } from "./web/ops-console-page.js";
+import { OpsService } from "./ops/ops-service.js";
 
 type AppOptions = {
   databaseUrl: string; tmsBaseUrl: string; encryptionKey: string; llmProvider?: "disabled" | "groq"; groqApiKey?: string; groqModel?: string;
@@ -16,9 +18,10 @@ type AppOptions = {
 const createConversationBody = z.object({ awb: z.string().min(1), tms_api_key: z.string().min(1) });
 const sendMessageBody = z.object({ text: z.string().min(1).max(4_000) });
 const conversationParams = z.object({ id: z.string().uuid() });
+const opsFilters = z.object({ status: z.string().optional(), owner: z.string().optional(), reason: z.string().optional() });
 
 export function createApp(options: AppOptions) {
-  const app = Fastify({ logger: { redact: ["req.headers.authorization", "req.body.tms_api_key"] } });
+  const app = Fastify({ logger: { redact: ["req.headers.authorization", "req.body.tms_api_key", "req.body.text"] } });
   const database = createDatabase(options.databaseUrl);
   const evaluation = new EvaluationService(database, options.tmsBaseUrl, options.encryptionKey, createIntentExtractor({
     NODE_ENV: "production", PORT: 3000, DATABASE_URL: options.databaseUrl, TMS_BASE_URL: options.tmsBaseUrl,
@@ -30,6 +33,7 @@ export function createApp(options: AppOptions) {
     new NdrInboxRepository(database.db),
     options.syncApiKey ? new TmsClient({ baseUrl: options.tmsBaseUrl, apiKey: options.syncApiKey }) : undefined
   );
+  const ops = new OpsService(database.db);
   const reminderTimer = setInterval(() => {
     void evaluation.runReminders().catch((error: unknown) => app.log.error(error, "Reminder worker failed"));
   }, 60_000);
@@ -43,6 +47,25 @@ export function createApp(options: AppOptions) {
     await database.pool.end();
   });
   app.get("/health", async () => ({ status: "ok" }));
+  app.get("/ops", async (_request, reply) => reply.type("text/html").send(opsConsolePage()));
+  app.get("/api/ops/cases", async (request, reply) => {
+    const filters = opsFilters.safeParse(request.query);
+    if (!filters.success) return reply.code(400).send({ error: "Invalid filters" });
+    return { cases: await ops.listCases(filters.data) };
+  });
+  app.get("/api/ops/cases/:id", async (request, reply) => {
+    const params = conversationParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid case ID" });
+    const result = await ops.getCase(params.data.id);
+    return result ? result : reply.code(404).send({ error: "Case not found" });
+  });
+  app.post("/api/ops/cases/:id/takeover", async (request, reply) => {
+    const params = conversationParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid case ID" });
+    const result = await ops.takeOver(params.data.id);
+    return result ? result : reply.code(404).send({ error: "Case not found" });
+  });
+  app.get("/api/ops/metrics", async () => ops.metrics());
   app.post("/api/tms/webhooks/ndr-created", async (request, reply) => {
     if (options.webhookSecret && request.headers["x-tms-webhook-secret"] !== options.webhookSecret) {
       return reply.code(401).send({ error: "Invalid webhook credential" });

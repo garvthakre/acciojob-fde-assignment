@@ -52,4 +52,37 @@ The existing Nexus model setting (`llama-3.3-70b-versatile`) was unavailable to 
 ## Next increment
 
 - Exercise the live Groq path with non-PII sample messages.
-- Add webhook/poll reconciliation and an ops console with human takeover and metrics.
+
+## Ops-console design
+
+### Define cases from durable data, not browser state
+
+**Decision:** Show both conversation-backed cases and NDR inbox records that have not yet become a chat. Filters use status, owner and reason.
+
+**Why:** Webhooks/polls can discover an NDR before a customer chat exists. Hiding those events makes the console look complete while losing the operational queue.
+
+### Human takeover is a durable ownership transition
+
+**Decision:** Takeover changes owner to `HUMAN`, state to `HUMAN_OWNED`, cancels a pending reminder, and appends a timeline event.
+
+**Why:** Automation must stop deterministically, including after a restart, and an ops user needs a visible audit trail for the handoff.
+
+### Compute metrics from source records
+
+**Decision:** Derive contacted, resolved, rescued, RTO, human-owned and median-resolution-time metrics from conversations and action records rather than maintaining mutable counters.
+
+**Why:** Derived metrics are auditable and do not drift during retry/recovery. A successful re-attempt, address update or prepaid action counts as rescued; RTO does not.
+
+### Add API log redaction for customer text
+
+**Decision:** Redact `req.body.text` alongside TMS keys and authorization headers.
+
+**Why:** A customer message can contain a phone number or new address. PII masking must cover operational logs as well as LLM prompts.
+
+## Implemented in this increment
+
+- `/ops` responsive internal case list and detail console.
+- Filters for status, ownership and failure reason.
+- Conversation history, action/timeline detail and durable human takeover.
+- Derived metrics for inbox, contacted, resolved, rescued, RTO, human ownership, rescue percentage and median resolution time.
+- Request-log redaction for customer-message bodies.
