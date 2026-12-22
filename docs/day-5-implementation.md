@@ -43,6 +43,7 @@ Nexus browser/desktop automation, tool registry, shell execution, WhatsApp devic
 - Disabled-provider fallback that preserves deterministic behavior.
 - Persistent partial re-attempt draft support.
 - Tests for redaction and disabled-provider behavior.
+- Deterministic multi-turn date/slot collection. Common messages such as `25 Dec`, `tommorow`, weekday names, `morning` and `evening` no longer require the model to infer state from an earlier turn.
 
 ## Live provider verification
 

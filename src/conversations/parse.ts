@@ -13,6 +13,8 @@ export function extractSlot(text: string): "morning" | "afternoon" | "evening" |
   return null;
 }
 
+export type PartialReattempt = { date: string | null; slot: "morning" | "afternoon" | "evening" | null };
+
 function istDateParts(now: Date): { year: number; month: number; day: number } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
@@ -30,16 +32,41 @@ function dateAtOffset(offset: number, now: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function extractReattempt(text: string, now: Date): Extract<PendingOutcome, { type: "REATEMPT" }> | null {
+function dateForWeekday(text: string, now: Date): string | null {
+  const weekdayWords: Array<[RegExp, number]> = [
+    [/\bmonday\b|सोमवार|திங்கள்/iu, 1], [/\btuesday\b|मंगलवार|செவ்வாய்/iu, 2],
+    [/\bwednesday\b|बुधवार|புதன்/iu, 3], [/\bthursday\b|गुरुवार|வியாழன்/iu, 4],
+    [/\bfriday\b|शुक्रवार|வெள்ளி/iu, 5], [/\bsaturday\b|शनिवार|சனி/iu, 6], [/\bsunday\b|रविवार|ஞாயிறு/iu, 0]
+  ];
+  const match = weekdayWords.find(([pattern]) => pattern.test(text));
+  if (!match) return null;
+  const today = istDateParts(now);
+  const base = new Date(Date.UTC(today.year, today.month - 1, today.day));
+  const offset = (match[1] - base.getUTCDay() + 7) % 7;
+  return dateAtOffset(offset, now);
+}
+
+export function extractReattemptDraft(text: string, now: Date): PartialReattempt {
   const slot = extractSlot(text);
-  if (!slot) return null;
-  let offset: number | null = null;
-  if (/\b(today|aaj)\b|आज|இன்று/iu.test(text)) offset = 0;
-  if (/\b(tomorrow|kal)\b|कल|நாளை/iu.test(text)) offset = 1;
-  if (/\b(day after tomorrow|parso)\b|परसों|நாளை மறுநாள்/iu.test(text)) offset = 2;
-  const isoDate = text.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
-  const date = isoDate?.[1] ?? (offset === null ? null : dateAtOffset(offset, now));
-  return date ? { type: "REATEMPT", payload: { date, slot } } : null;
+  const isoDate = text.match(/\b(20\d{2}-\d{2}-\d{2})\b/)?.[1];
+  const explicitMonth = text.match(/\b(\d{1,2})\s*(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i);
+  const months: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  let date: string | null = isoDate ?? null;
+  if (!date && explicitMonth) {
+    const today = istDateParts(now);
+    const month = months[explicitMonth[2]!.slice(0, 3).toLowerCase()]!;
+    date = new Date(Date.UTC(today.year, month, Number(explicitMonth[1]))).toISOString().slice(0, 10);
+  }
+  if (!date && /\b(today|aaj)\b|आज|இன்று/iu.test(text)) date = dateAtOffset(0, now);
+  if (!date && /\b(tomorrow|tommorow|kal)\b|कल|நாளை/iu.test(text)) date = dateAtOffset(1, now);
+  if (!date && /\b(day after tomorrow|parso)\b|परसों|நாளை மறுநாள்/iu.test(text)) date = dateAtOffset(2, now);
+  if (!date) date = dateForWeekday(text, now);
+  return { date, slot };
+}
+
+export function extractReattempt(text: string, now: Date): Extract<PendingOutcome, { type: "REATEMPT" }> | null {
+  const { date, slot } = extractReattemptDraft(text, now);
+  return date && slot ? { type: "REATEMPT", payload: { date, slot } } : null;
 }
 
 export function extractAddress(text: string, defaultCity: string): Extract<PendingOutcome, { type: "ADDRESS_UPDATE" }> | null {

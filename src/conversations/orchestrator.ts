@@ -4,9 +4,9 @@ import type { IntentExtractor } from "../ai/intent-extractor.js";
 import { DisabledIntentExtractor } from "../ai/intent-extractor.js";
 import { validateReattempt } from "../actions/validation.js";
 import { openingMessage, messageFor } from "./copy.js";
-import { extractOutcome, isAffirmative } from "./parse.js";
+import { extractOutcome, extractReattemptDraft, isAffirmative } from "./parse.js";
 import type { ConversationRepository } from "./repository.js";
-import { asksForPromise, detectLanguage, isAbusive, isOffTopic, isStop } from "./safety.js";
+import { asksForPromise, detectLanguage, isAbusive, isGreeting, isOffTopic, isStop } from "./safety.js";
 import type { Conversation, ConversationLanguage, Message, NdrReason } from "./types.js";
 
 type PincodeChecker = { checkPincode(pincode: string): Promise<unknown> };
@@ -52,6 +52,8 @@ export class ConversationOrchestrator {
       response = messageFor(conversation.language, "close");
     } else if (asksForPromise(text)) {
       response = messageFor(conversation.language, "noPromise");
+    } else if (isGreeting(text)) {
+      response = "Hi! I can help reschedule this delivery, update the address, switch to prepaid, or arrange a return. What would you prefer?";
     } else if (isOffTopic(text)) {
       response = messageFor(conversation.language, "redirect");
     } else if (conversation.state === "AWAITING_CONFIRMATION" && conversation.pendingOutcome && isAffirmative(text)) {
@@ -65,6 +67,40 @@ export class ConversationOrchestrator {
       }
     } else {
       let outcome = extractOutcome(text, this.now(), conversation.customerCity);
+      if (!outcome) {
+        const partial = extractReattemptDraft(text, this.now());
+        if (partial.date || partial.slot) {
+          const draft = {
+            date: partial.date ?? conversation.reattemptDraft?.date ?? null,
+            slot: partial.slot ?? conversation.reattemptDraft?.slot ?? null
+          };
+          if (draft.date) {
+            try {
+              validateReattempt({ date: draft.date, slot: "morning" }, this.now());
+            } catch {
+              conversation.reattemptDraft = null;
+              response = "That date is not available. Please choose a date from today to the next 3 days, excluding Sunday.";
+              conversation.updatedAt = this.now();
+              await this.repository.save(conversation);
+              const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
+              await this.repository.addMessage(outbound);
+              return [outbound];
+            }
+          }
+          conversation.reattemptDraft = draft;
+          if (draft.date && draft.slot) outcome = { type: "REATEMPT", payload: { date: draft.date, slot: draft.slot } };
+          else {
+            response = draft.date
+              ? `Got it — ${friendlyDate(draft.date)}. Please choose morning, afternoon, or evening.`
+              : `Morning, afternoon, or evening works. Please choose a date from today to the next 3 days (not Sunday).`;
+            conversation.updatedAt = this.now();
+            await this.repository.save(conversation);
+            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
+            await this.repository.addMessage(outbound);
+            return [outbound];
+          }
+        }
+      }
       if (!outcome) {
         const extracted = await this.intentExtractor.extract({ text, reason: conversation.reason, language: conversation.language, todayIst: istDate(this.now()) });
         if (extracted?.intent === "prepaid") outcome = { type: "PREPAID", payload: { mode: "prepaid" } };
@@ -129,6 +165,10 @@ function istDate(now: Date): string {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
   const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value;
   return `${value("year")}-${value("month")}-${value("day")}`;
+}
+
+function friendlyDate(date: string): string {
+  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "long" }).format(new Date(`${date}T00:00:00.000Z`));
 }
 
 function isServiceable(result: unknown): boolean {

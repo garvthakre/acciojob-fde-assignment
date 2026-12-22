@@ -87,4 +87,20 @@ describe("conversation orchestrator", () => {
     expect(second[0]?.text).toMatch(/confirm/i);
     expect(second[0]?.text).toContain("2026-12-25");
   });
+
+  it("keeps a locally parsed date while waiting for a slot in the next message", async () => {
+    const now = new Date("2026-12-22T10:00:00.000Z");
+    const client = new TmsClient({ baseUrl: "https://sandbox.example.test", apiKey: "tenant-key", fetchFn: async () => new Response(JSON.stringify({ ok: true })) });
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(), new DeliveryActionService(new InMemoryActionRepository(), client, () => now), client, undefined, () => now
+    );
+    const started = await orchestrator.start({ awb: "DLV123", reason: "CUSTOMER_NOT_REACHABLE", encryptedTmsKey: "sealed" });
+
+    const first = await orchestrator.receive(started.conversation.id, "25 Dec");
+    const second = await orchestrator.receive(started.conversation.id, "morning");
+
+    expect(first[0]?.text).toContain("25 December");
+    expect(second[0]?.text).toMatch(/confirm/i);
+    expect(second[0]?.text).toContain("2026-12-25");
+  });
 });
