@@ -1,0 +1,13 @@
+export function customerChatPage(conversationId: string): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dellivery Support</title><style>
+*{box-sizing:border-box}body{margin:0;background:#e8efe9;font:15px system-ui,-apple-system,Segoe UI,sans-serif;color:#102018}.shell{max-width:760px;height:100vh;margin:auto;background:#f7f6f1;display:flex;flex-direction:column}.top{padding:16px 20px;background:#075e54;color:white;font-weight:700}.sub{font-size:12px;font-weight:400;opacity:.85;margin-top:2px}.messages{flex:1;overflow:auto;padding:20px;background-image:radial-gradient(#dfe9df 1px,transparent 1px);background-size:16px 16px}.bubble{max-width:78%;padding:11px 13px;border-radius:10px;margin:8px 0;line-height:1.4;white-space:pre-wrap}.in{background:white}.out{background:#d9fdd3;margin-left:auto}.composer{display:flex;gap:10px;padding:12px;background:#f0f2ef}.composer input{flex:1;border:0;border-radius:22px;padding:12px 15px;font:inherit}.composer button{border:0;border-radius:22px;padding:0 18px;background:#075e54;color:white;font-weight:700}.empty{color:#5e6c63;text-align:center;margin-top:42px}</style></head>
+<body><main class="shell"><header class="top">Dellivery Support<div class="sub">Delivery assistance</div></header><section id="messages" class="messages"></section><form id="form" class="composer"><input id="text" aria-label="Message" autocomplete="off" placeholder="Type a message"><button>Send</button></form></main>
+<script>
+const id=${JSON.stringify(conversationId)}, messages=document.querySelector('#messages'), form=document.querySelector('#form'), input=document.querySelector('#text');
+function render(items){messages.innerHTML=items.length?'':'<p class="empty">No messages yet.</p>';for(const item of items){const node=document.createElement('div');node.className='bubble '+(item.direction==='INBOUND'?'out':'in');node.textContent=item.text;messages.append(node)}messages.scrollTop=messages.scrollHeight}
+async function refresh(){const response=await fetch('/api/conversations/'+id+'/messages');if(response.ok)render((await response.json()).messages)}
+form.addEventListener('submit',async(event)=>{event.preventDefault();const text=input.value.trim();if(!text)return;input.value='';const response=await fetch('/api/eval/conversations/'+id+'/messages',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text})});if(!response.ok){alert('Unable to send message. Please try again.');return}await refresh()});refresh();
+</script></body></html>`;
+}
