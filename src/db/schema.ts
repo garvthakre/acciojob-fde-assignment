@@ -60,3 +60,16 @@ export const shipmentTimelineEvents = pgTable("shipment_timeline_events", {
   metadata: jsonb("metadata").notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
 });
+
+/** A PII-minimized inbox for NDR webhook and poll reconciliation. */
+export const ndrInbox = pgTable("ndr_inbox", {
+  id: uuid("id").primaryKey(),
+  awb: varchar("awb", { length: 64 }).notNull(),
+  ndrId: varchar("ndr_id", { length: 64 }).notNull(),
+  brand: varchar("brand", { length: 128 }).notNull(),
+  reasonCode: varchar("reason_code", { length: 64 }).notNull(),
+  attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
+  source: varchar("source", { length: 16 }).notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [uniqueIndex("ndr_inbox_awb_idx").on(table.awb), index("ndr_inbox_received_idx").on(table.receivedAt)]);

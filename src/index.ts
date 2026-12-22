@@ -8,7 +8,10 @@ const app = createApp({
   encryptionKey: environment.ACTION_ENCRYPTION_KEY,
   llmProvider: environment.LLM_PROVIDER,
   groqApiKey: environment.GROQ_API_KEY,
-  groqModel: environment.GROQ_MODEL
+  groqModel: environment.GROQ_MODEL,
+  syncApiKey: environment.TMS_SYNC_API_KEY,
+  webhookSecret: environment.TMS_WEBHOOK_SECRET,
+  pollIntervalMs: environment.NDR_POLL_INTERVAL_MS
 });
 
 await app.listen({ host: "0.0.0.0", port: environment.PORT });

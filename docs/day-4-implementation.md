@@ -33,6 +33,11 @@ Make the conversation behavior measurable against the supplied 300-case pack, pr
 - A durable one-reminder record per conversation, scheduled for 24 hours after creation and cancelled at the first customer reply.
 - In-process reminder worker runs once per minute and sends at most one localized reminder; it never sends after a reply, opt-out, handoff, closure, or resolution.
 - Docker Compose deployment path: the API connects to `db:5432` on the private Compose network, avoiding Windows host-port conflicts with an existing local PostgreSQL service.
+- A PII-minimized NDR inbox, webhook route, and optional polling reconciliation worker. Webhook and poll events store only AWB, NDR ID, brand, reason, attempted time, source and local timeline entries—never phone, address, items or courier remarks.
+
+## Day 4 completion update
+
+The webhook/poll reconciliation item is implemented. Polling is intentionally enabled only when `TMS_SYNC_API_KEY` is configured; webhooks can always be received, and the poller remains the recovery path because Dellivery reports dropped webhooks. The worker does not autonomously message customers because this pilot's actual outbound channel is the web chat; Day 5 ops can start or take ownership of an inbox case.
 
 ## Evaluation result
 
