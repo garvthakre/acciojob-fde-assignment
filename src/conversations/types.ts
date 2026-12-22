@@ -26,6 +26,11 @@ export type PendingOutcome =
   | { type: "PREPAID"; payload: { mode: "prepaid" } }
   | { type: "RTO"; payload: { reason: string } };
 
+export type ReattemptDraft = {
+  date: string | null;
+  slot: "morning" | "afternoon" | "evening" | null;
+};
+
 export type Conversation = {
   id: string;
   awb: string;
@@ -34,6 +39,7 @@ export type Conversation = {
   language: ConversationLanguage;
   customerCity: string;
   pendingOutcome: PendingOutcome | null;
+  reattemptDraft: ReattemptDraft | null;
   encryptedTmsKey: string;
   optedOutAt: Date | null;
   owner: "AUTOMATION" | "HUMAN";

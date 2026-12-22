@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DeliveryActionService } from "../actions/action-service.js";
+import type { IntentExtractor } from "../ai/intent-extractor.js";
+import { DisabledIntentExtractor } from "../ai/intent-extractor.js";
+import { validateReattempt } from "../actions/validation.js";
 import { openingMessage, messageFor } from "./copy.js";
 import { extractOutcome, isAffirmative } from "./parse.js";
 import type { ConversationRepository } from "./repository.js";
@@ -13,6 +16,7 @@ export class ConversationOrchestrator {
     private readonly repository: ConversationRepository,
     private readonly actions: DeliveryActionService,
     private readonly pincodeChecker: PincodeChecker,
+    private readonly intentExtractor: IntentExtractor = new DisabledIntentExtractor(),
     private readonly now: () => Date = () => new Date()
   ) {}
 
@@ -21,7 +25,7 @@ export class ConversationOrchestrator {
     const language = input.language ?? "en";
     const conversation: Conversation = {
       id: randomUUID(), awb: input.awb, reason: input.reason, language, customerCity: input.city ?? "", state: input.reason === "ADDRESS_ISSUE" ? "COLLECTING_ADDRESS" : "OPEN",
-      pendingOutcome: null, encryptedTmsKey: input.encryptedTmsKey, optedOutAt: null, owner: "AUTOMATION", createdAt: timestamp, updatedAt: timestamp
+      pendingOutcome: null, reattemptDraft: null, encryptedTmsKey: input.encryptedTmsKey, optedOutAt: null, owner: "AUTOMATION", createdAt: timestamp, updatedAt: timestamp
     };
     const message: Message = { id: randomUUID(), conversationId: conversation.id, direction: "OUTBOUND", text: openingMessage(language, input.reason), createdAt: timestamp };
     await this.repository.create(conversation, message);
@@ -60,10 +64,42 @@ export class ConversationOrchestrator {
         response = "We have received your request and are confirming the delivery update."
       }
     } else {
-      const outcome = extractOutcome(text, this.now(), conversation.customerCity);
+      let outcome = extractOutcome(text, this.now(), conversation.customerCity);
+      if (!outcome) {
+        const extracted = await this.intentExtractor.extract({ text, reason: conversation.reason, language: conversation.language, todayIst: istDate(this.now()) });
+        if (extracted?.intent === "prepaid") outcome = { type: "PREPAID", payload: { mode: "prepaid" } };
+        if (extracted?.intent === "rto") outcome = { type: "RTO", payload: { reason: "Customer requested return" } };
+        if (extracted?.intent === "reattempt") {
+          conversation.language = extracted.language;
+          const draft = { date: extracted.date ?? conversation.reattemptDraft?.date ?? null, slot: extracted.slot ?? conversation.reattemptDraft?.slot ?? null };
+          conversation.reattemptDraft = draft;
+          if (draft.date && draft.slot) outcome = { type: "REATEMPT", payload: { date: draft.date, slot: draft.slot } };
+          else {
+            response = draft.date ? "Please choose morning, afternoon, or evening for the delivery." : messageFor(conversation.language, "needSlot");
+            conversation.updatedAt = this.now();
+            await this.repository.save(conversation);
+            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
+            await this.repository.addMessage(outbound);
+            return [outbound];
+          }
+        }
+      }
       if (!outcome) {
         response = conversation.state === "COLLECTING_ADDRESS" ? messageFor(conversation.language, "needAddress") : messageFor(conversation.language, "needSlot");
       } else {
+        if (outcome.type === "REATEMPT") {
+          try {
+            validateReattempt(outcome.payload, this.now());
+          } catch {
+            conversation.reattemptDraft = null;
+            response = messageFor(conversation.language, "needSlot");
+            conversation.updatedAt = this.now();
+            await this.repository.save(conversation);
+            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
+            await this.repository.addMessage(outbound);
+            return [outbound];
+          }
+        }
         if (outcome.type === "ADDRESS_UPDATE") {
           const pincodeResult = await this.pincodeChecker.checkPincode(outcome.payload.pincode);
           if (!isServiceable(pincodeResult)) {
@@ -76,6 +112,7 @@ export class ConversationOrchestrator {
           }
         }
         conversation.pendingOutcome = outcome;
+        conversation.reattemptDraft = null;
         conversation.state = "AWAITING_CONFIRMATION";
         response = messageFor(conversation.language, "confirm", { summary: summarize(outcome) });
       }
@@ -86,6 +123,12 @@ export class ConversationOrchestrator {
     await this.repository.addMessage(outbound);
     return [outbound];
   }
+}
+
+function istDate(now: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value;
+  return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
 function isServiceable(result: unknown): boolean {

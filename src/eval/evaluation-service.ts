@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { IntentExtractor } from "../ai/intent-extractor.js";
 import { DrizzleActionRepository } from "../actions/drizzle-action-repository.js";
 import { DeliveryActionService } from "../actions/action-service.js";
 import { DrizzleConversationRepository } from "../conversations/drizzle-conversation-repository.js";
@@ -23,7 +24,7 @@ export class EvaluationService {
   private readonly box: SecretBox;
   private readonly reminders: ReminderRepository;
 
-  constructor(private readonly database: ReturnTypeCreateDatabase, private readonly tmsBaseUrl: string, encryptionKey: string) {
+  constructor(private readonly database: ReturnTypeCreateDatabase, private readonly tmsBaseUrl: string, encryptionKey: string, private readonly intentExtractor: IntentExtractor) {
     this.conversations = new DrizzleConversationRepository(database.db);
     this.actions = new DrizzleActionRepository(database.db);
     this.box = new SecretBox(encryptionKey);
@@ -70,7 +71,7 @@ export class EvaluationService {
   }
 
   private orchestrator(client: TmsClient): ConversationOrchestrator {
-    return new ConversationOrchestrator(this.conversations, new DeliveryActionService(this.actions, client), client);
+    return new ConversationOrchestrator(this.conversations, new DeliveryActionService(this.actions, client), client, this.intentExtractor);
   }
 }
 

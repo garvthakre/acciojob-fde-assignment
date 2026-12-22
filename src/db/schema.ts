@@ -8,6 +8,7 @@ export const conversations = pgTable("conversations", {
   language: varchar("language", { length: 16 }),
   customerCity: varchar("customer_city", { length: 128 }).notNull().default(""),
   pendingOutcome: jsonb("pending_outcome"),
+  reattemptDraft: jsonb("reattempt_draft"),
   optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
   owner: varchar("owner", { length: 32 }).notNull().default("AUTOMATION"),
   encryptedTmsKey: text("encrypted_tms_key").notNull(),

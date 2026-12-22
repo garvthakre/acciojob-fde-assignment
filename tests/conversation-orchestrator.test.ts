@@ -4,6 +4,7 @@ import { DeliveryActionService } from "../src/actions/action-service.js";
 import { ConversationOrchestrator } from "../src/conversations/orchestrator.js";
 import { InMemoryConversationRepository } from "../src/conversations/repository.js";
 import { TmsClient } from "../src/tms/tms-client.js";
+import type { IntentExtractor } from "../src/ai/intent-extractor.js";
 
 function createHarness(now = new Date("2026-12-21T10:00:00.000Z")) {
   const writes: Array<{ url: string; key: string | null }> = [];
@@ -64,5 +65,26 @@ describe("conversation orchestrator", () => {
     expect(replies[0]?.text).toMatch(/pincode/i);
     const conversation = await repo.get(started.conversation.id);
     expect(conversation?.pendingOutcome).toBeNull();
+  });
+
+  it("combines LLM-extracted date and slot across two messages before confirmation", async () => {
+    const now = new Date("2026-12-22T10:00:00.000Z");
+    const client = new TmsClient({ baseUrl: "https://sandbox.example.test", apiKey: "tenant-key", fetchFn: async () => new Response(JSON.stringify({ ok: true })) });
+    const extractor: IntentExtractor = {
+      extract: async (input) => input.text === "25 Dec"
+        ? { intent: "reattempt", language: "en", date: "2026-12-25", slot: null, confidence: 0.95 }
+        : { intent: "reattempt", language: "en", date: null, slot: "evening", confidence: 0.95 }
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(), new DeliveryActionService(new InMemoryActionRepository(), client, () => now), client, extractor, () => now
+    );
+    const started = await orchestrator.start({ awb: "DLV123", reason: "CUSTOMER_NOT_REACHABLE", encryptedTmsKey: "sealed" });
+
+    const first = await orchestrator.receive(started.conversation.id, "25 Dec");
+    const second = await orchestrator.receive(started.conversation.id, "evening");
+
+    expect(first[0]?.text).toMatch(/morning, afternoon, or evening/i);
+    expect(second[0]?.text).toMatch(/confirm/i);
+    expect(second[0]?.text).toContain("2026-12-25");
   });
 });

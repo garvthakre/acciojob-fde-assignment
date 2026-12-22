@@ -2,9 +2,10 @@ import Fastify from "fastify";
 import { z } from "zod";
 import { createDatabase } from "./db/client.js";
 import { EvaluationService } from "./eval/evaluation-service.js";
+import { createIntentExtractor } from "./ai/intent-extractor.js";
 import { customerChatPage } from "./web/customer-chat-page.js";
 
-type AppOptions = { databaseUrl: string; tmsBaseUrl: string; encryptionKey: string };
+type AppOptions = { databaseUrl: string; tmsBaseUrl: string; encryptionKey: string; llmProvider?: "disabled" | "groq"; groqApiKey?: string; groqModel?: string };
 
 const createConversationBody = z.object({ awb: z.string().min(1), tms_api_key: z.string().min(1) });
 const sendMessageBody = z.object({ text: z.string().min(1).max(4_000) });
@@ -13,7 +14,11 @@ const conversationParams = z.object({ id: z.string().uuid() });
 export function createApp(options: AppOptions) {
   const app = Fastify({ logger: { redact: ["req.headers.authorization", "req.body.tms_api_key"] } });
   const database = createDatabase(options.databaseUrl);
-  const evaluation = new EvaluationService(database, options.tmsBaseUrl, options.encryptionKey);
+  const evaluation = new EvaluationService(database, options.tmsBaseUrl, options.encryptionKey, createIntentExtractor({
+    NODE_ENV: "production", PORT: 3000, DATABASE_URL: options.databaseUrl, TMS_BASE_URL: options.tmsBaseUrl,
+    ACTION_ENCRYPTION_KEY: options.encryptionKey, LLM_PROVIDER: options.llmProvider ?? "disabled",
+    GROQ_API_KEY: options.groqApiKey, GROQ_MODEL: options.groqModel ?? "qwen/qwen3.8-27b"
+  }));
   const reminderTimer = setInterval(() => {
     void evaluation.runReminders().catch((error: unknown) => app.log.error(error, "Reminder worker failed"));
   }, 60_000);

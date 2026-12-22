@@ -18,6 +18,7 @@ function toConversation(row: ConversationRow): Conversation {
     language: (row.language ?? "en") as Conversation["language"],
     customerCity: row.customerCity,
     pendingOutcome: row.pendingOutcome as Conversation["pendingOutcome"],
+    reattemptDraft: row.reattemptDraft as Conversation["reattemptDraft"],
     encryptedTmsKey: row.encryptedTmsKey,
     optedOutAt: row.optedOutAt,
     owner: row.owner as Conversation["owner"],
@@ -37,7 +38,7 @@ export class DrizzleConversationRepository implements ConversationRepository {
     await this.db.transaction(async (transaction) => {
       await transaction.insert(conversations).values({
         id: conversation.id, awb: conversation.awb, reason: conversation.reason, status: conversation.state,
-        language: conversation.language, customerCity: conversation.customerCity, pendingOutcome: conversation.pendingOutcome,
+        language: conversation.language, customerCity: conversation.customerCity, pendingOutcome: conversation.pendingOutcome, reattemptDraft: conversation.reattemptDraft,
         encryptedTmsKey: conversation.encryptedTmsKey, optedOutAt: conversation.optedOutAt, owner: conversation.owner,
         createdAt: conversation.createdAt, updatedAt: conversation.updatedAt
       });
@@ -56,7 +57,7 @@ export class DrizzleConversationRepository implements ConversationRepository {
   async save(conversation: Conversation): Promise<void> {
     await this.db.update(conversations).set({
       status: conversation.state, language: conversation.language, customerCity: conversation.customerCity,
-      pendingOutcome: conversation.pendingOutcome, optedOutAt: conversation.optedOutAt,
+      pendingOutcome: conversation.pendingOutcome, reattemptDraft: conversation.reattemptDraft, optedOutAt: conversation.optedOutAt,
       owner: conversation.owner, updatedAt: conversation.updatedAt
     }).where(eq(conversations.id, conversation.id));
   }
