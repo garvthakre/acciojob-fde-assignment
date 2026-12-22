@@ -1,0 +1,61 @@
+import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+
+export const conversations = pgTable("conversations", {
+  id: uuid("id").primaryKey(),
+  awb: varchar("awb", { length: 64 }).notNull(),
+  reason: varchar("reason", { length: 64 }).notNull(),
+  status: varchar("status", { length: 32 }).notNull().default("OPEN"),
+  language: varchar("language", { length: 16 }),
+  customerCity: varchar("customer_city", { length: 128 }).notNull().default(""),
+  pendingOutcome: jsonb("pending_outcome"),
+  optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
+  owner: varchar("owner", { length: 32 }).notNull().default("AUTOMATION"),
+  encryptedTmsKey: text("encrypted_tms_key").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [index("conversations_awb_idx").on(table.awb)]);
+
+export const messages = pgTable("messages", {
+  id: uuid("id").primaryKey(),
+  conversationId: uuid("conversation_id").notNull(),
+  direction: varchar("direction", { length: 16 }).notNull(),
+  text: text("text").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [index("messages_conversation_created_idx").on(table.conversationId, table.createdAt)]);
+
+export const reminders = pgTable("reminders", {
+  id: uuid("id").primaryKey(),
+  conversationId: uuid("conversation_id").notNull(),
+  dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+  status: varchar("status", { length: 16 }).notNull().default("PENDING"),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [uniqueIndex("reminders_conversation_idx").on(table.conversationId), index("reminders_due_idx").on(table.status, table.dueAt)]);
+
+export const deliveryActions = pgTable(
+  "delivery_actions",
+  {
+    id: uuid("id").primaryKey(),
+    awb: varchar("awb", { length: 64 }).notNull(),
+    type: varchar("type", { length: 32 }).notNull(),
+    canonicalPayload: text("canonical_payload").notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 64 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    tmsResponse: jsonb("tms_response"),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [uniqueIndex("delivery_actions_idempotency_key_idx").on(table.idempotencyKey)]
+);
+
+export const shipmentTimelineEvents = pgTable("shipment_timeline_events", {
+  id: uuid("id").primaryKey(),
+  awb: varchar("awb", { length: 64 }).notNull(),
+  eventType: varchar("event_type", { length: 64 }).notNull(),
+  actionId: uuid("action_id"),
+  metadata: jsonb("metadata").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+});
