@@ -88,6 +88,7 @@ npm run typecheck    # Typecheck src/, tests/, and scripts/
 npm run build        # Compile TypeScript (src/) to dist/
 npm test             # Run Vitest unit test suite
 npm run eval:pilot   # Replay local 300-case pilot pack (requires data/pilot-pack/)
+npm run smoke -- https://your-service.onrender.com   # Live smoke test + sample rescue flow
 npm run db:migrate   # Apply Drizzle PostgreSQL migrations
 ```
 

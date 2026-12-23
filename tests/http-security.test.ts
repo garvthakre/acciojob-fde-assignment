@@ -54,6 +54,28 @@ describe("HTTP security helpers", () => {
     expect(loadEnvironment({ ...base, ACTION_ENCRYPTION_KEY: validKey }).ACTION_ENCRYPTION_KEY).toBe(validKey);
   });
 
+  it("treats blank optional environment variables as unset", () => {
+    const parsed = loadEnvironment({
+      DATABASE_URL: "postgres://postgres:postgres@localhost:5432/test",
+      TMS_BASE_URL: "https://sandbox.example.test",
+      ACTION_ENCRYPTION_KEY: validKey,
+      NODE_ENV: "production",
+      PUBLIC_BASE_URL: "   ",
+      TMS_SYNC_API_KEY: "",
+      TMS_WEBHOOK_SECRET: "",
+      OPS_AUTH_TOKEN: "",
+      TELEGRAM_BOT_TOKEN: "",
+      TELEGRAM_WEBHOOK_SECRET: "",
+      TELEGRAM_ENABLE_DEMO: ""
+    });
+    expect(parsed.PUBLIC_BASE_URL).toBeUndefined();
+    expect(parsed.TMS_SYNC_API_KEY).toBeUndefined();
+    expect(parsed.TMS_WEBHOOK_SECRET).toBeUndefined();
+    expect(parsed.OPS_AUTH_TOKEN).toBeUndefined();
+    expect(parsed.TELEGRAM_BOT_TOKEN).toBeUndefined();
+    expect(parsed.TELEGRAM_ENABLE_DEMO).toBe(false);
+  });
+
   it("enforces security headers, ops auth, and webhook auth in production mode", async () => {
     const app = createApp({
       nodeEnv: "production",

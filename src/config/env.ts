@@ -1,26 +1,34 @@
 import "dotenv/config";
 import { z } from "zod";
 
+const emptyToUndefined = (value: unknown) => {
+  if (typeof value === "string" && value.trim() === "") return undefined;
+  return typeof value === "string" ? value.trim() : value;
+};
+
+const optionalString = (minLength: number) => z.preprocess(emptyToUndefined, z.string().min(minLength).optional());
+const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
+
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().url(),
-  TMS_BASE_URL: z.string().url(),
-  ACTION_ENCRYPTION_KEY: z.string().min(32),
+  TMS_BASE_URL: z.string().trim().url(),
+  ACTION_ENCRYPTION_KEY: z.string().trim().min(32),
   LLM_PROVIDER: z.enum(["disabled", "groq"]).default("disabled"),
-  GROQ_API_KEY: z.string().min(1).optional(),
-  GROQ_MODEL: z.string().min(1).default("qwen/qwen3.8-27b"),
-  TMS_SYNC_API_KEY: z.string().min(1).optional(),
-  TMS_WEBHOOK_SECRET: z.string().min(16).optional(),
-  OPS_AUTH_TOKEN: z.string().min(16).optional(),
-  TELEGRAM_BOT_TOKEN: z.string().min(10).optional(),
-  TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
+  GROQ_API_KEY: optionalString(1),
+  GROQ_MODEL: z.string().trim().min(1).default("qwen/qwen3.8-27b"),
+  TMS_SYNC_API_KEY: optionalString(1),
+  TMS_WEBHOOK_SECRET: optionalString(16),
+  OPS_AUTH_TOKEN: optionalString(16),
+  TELEGRAM_BOT_TOKEN: optionalString(10),
+  TELEGRAM_WEBHOOK_SECRET: optionalString(16),
   TELEGRAM_ENABLE_DEMO: z.preprocess((value) => {
-    if (value === undefined || value === "") return false;
+    if (value === undefined || (typeof value === "string" && value.trim() === "")) return false;
     if (typeof value === "boolean") return value;
-    return String(value).toLowerCase() === "true";
+    return String(value).trim().toLowerCase() === "true";
   }, z.boolean()).default(false),
-  PUBLIC_BASE_URL: z.string().url().optional(),
+  PUBLIC_BASE_URL: optionalUrl,
   NDR_POLL_INTERVAL_MS: z.coerce.number().int().min(60_000).default(120_000),
   AUTOMATION_CASE_COST_INR: z.coerce.number().min(0).default(1.5)
 }).superRefine((env, context) => {

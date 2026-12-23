@@ -10,6 +10,7 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "smoke": "tsx scripts/smoke-test.ts",
     "eval:pilot": "tsx scripts/evaluate-pilot.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate"
