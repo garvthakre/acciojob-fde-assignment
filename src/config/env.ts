@@ -12,7 +12,27 @@ const environmentSchema = z.object({
   GROQ_MODEL: z.string().min(1).default("qwen/qwen3.8-27b"),
   TMS_SYNC_API_KEY: z.string().min(1).optional(),
   TMS_WEBHOOK_SECRET: z.string().min(16).optional(),
-  NDR_POLL_INTERVAL_MS: z.coerce.number().int().min(60_000).default(120_000)
+  OPS_AUTH_TOKEN: z.string().min(16).optional(),
+  PUBLIC_BASE_URL: z.string().url().optional(),
+  NDR_POLL_INTERVAL_MS: z.coerce.number().int().min(60_000).default(120_000),
+  AUTOMATION_CASE_COST_INR: z.coerce.number().min(0).default(1.5)
+}).superRefine((env, context) => {
+  const decodedKey = Buffer.from(env.ACTION_ENCRYPTION_KEY, "base64");
+  if (decodedKey.length !== 32) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["ACTION_ENCRYPTION_KEY"],
+      message: "ACTION_ENCRYPTION_KEY must decode to exactly 32 bytes"
+    });
+    return;
+  }
+  if (env.NODE_ENV === "production" && decodedKey.every((byte) => byte === 0)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["ACTION_ENCRYPTION_KEY"],
+      message: "ACTION_ENCRYPTION_KEY must not be the placeholder all-zero key in production"
+    });
+  }
 });
 
 export type Environment = z.infer<typeof environmentSchema>;

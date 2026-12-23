@@ -3,6 +3,7 @@ import { createApp } from "./app.js";
 
 const environment = loadEnvironment();
 const app = createApp({
+  nodeEnv: environment.NODE_ENV,
   databaseUrl: environment.DATABASE_URL,
   tmsBaseUrl: environment.TMS_BASE_URL,
   encryptionKey: environment.ACTION_ENCRYPTION_KEY,
@@ -11,7 +12,10 @@ const app = createApp({
   groqModel: environment.GROQ_MODEL,
   syncApiKey: environment.TMS_SYNC_API_KEY,
   webhookSecret: environment.TMS_WEBHOOK_SECRET,
-  pollIntervalMs: environment.NDR_POLL_INTERVAL_MS
+  opsAuthToken: environment.OPS_AUTH_TOKEN,
+  publicBaseUrl: environment.PUBLIC_BASE_URL,
+  pollIntervalMs: environment.NDR_POLL_INTERVAL_MS,
+  automationCaseCostInr: environment.AUTOMATION_CASE_COST_INR
 });
 
 await app.listen({ host: "0.0.0.0", port: environment.PORT });
