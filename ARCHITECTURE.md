@@ -11,6 +11,7 @@ The backend owns state, policy, confirmation, and all TMS side effects. An LLM (
 ## Components
 
 - **Customer chat UI (`/chat/:id`):** Inline HTML WhatsApp-style browser chat served by Fastify, bound to an opaque conversation UUID (never exposes tenant TMS keys).
+- **Telegram channel adapter (`POST /api/channels/telegram/webhook`):** Optional thin adapter (`TELEGRAM_BOT_TOKEN` + `TELEGRAM_WEBHOOK_SECRET`) backed by `telegram_chat_links`. Reuses `EvaluationService.start()` / `receive()` directly (zero duplicate policy logic), supports `/demo` (gated by `TELEGRAM_ENABLE_DEMO=true`), `/start <AWB>`, `/status`, `/reset`, and `/help`, and relays human replies sent from `/ops`.
 - **Ops console UI (`/ops`):** Inline HTML responsive case list, filters (status, owner, reason), conversation viewer, TMS action ledger, timeline, human takeover, and derived metrics. All dynamic values are HTML-escaped. *(React migration is deferred beyond v1.)*
 - **Node/TypeScript Fastify API:** Evaluation endpoints (`/api/eval/*`), customer read endpoint, ops API (`/api/ops/*`), webhook receiver (`/api/tms/webhooks/ndr-created`), policy checks, and conversation orchestrator.
 - **In-process background workers (non-overlapping):**

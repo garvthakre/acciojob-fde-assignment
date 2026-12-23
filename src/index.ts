@@ -13,6 +13,9 @@ const app = createApp({
   syncApiKey: environment.TMS_SYNC_API_KEY,
   webhookSecret: environment.TMS_WEBHOOK_SECRET,
   opsAuthToken: environment.OPS_AUTH_TOKEN,
+  telegramBotToken: environment.TELEGRAM_BOT_TOKEN,
+  telegramWebhookSecret: environment.TELEGRAM_WEBHOOK_SECRET,
+  telegramEnableDemo: environment.TELEGRAM_ENABLE_DEMO,
   publicBaseUrl: environment.PUBLIC_BASE_URL,
   pollIntervalMs: environment.NDR_POLL_INTERVAL_MS,
   automationCaseCostInr: environment.AUTOMATION_CASE_COST_INR

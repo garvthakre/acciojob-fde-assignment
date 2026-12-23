@@ -13,6 +13,13 @@ const environmentSchema = z.object({
   TMS_SYNC_API_KEY: z.string().min(1).optional(),
   TMS_WEBHOOK_SECRET: z.string().min(16).optional(),
   OPS_AUTH_TOKEN: z.string().min(16).optional(),
+  TELEGRAM_BOT_TOKEN: z.string().min(10).optional(),
+  TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
+  TELEGRAM_ENABLE_DEMO: z.preprocess((value) => {
+    if (value === undefined || value === "") return false;
+    if (typeof value === "boolean") return value;
+    return String(value).toLowerCase() === "true";
+  }, z.boolean()).default(false),
   PUBLIC_BASE_URL: z.string().url().optional(),
   NDR_POLL_INTERVAL_MS: z.coerce.number().int().min(60_000).default(120_000),
   AUTOMATION_CASE_COST_INR: z.coerce.number().min(0).default(1.5)

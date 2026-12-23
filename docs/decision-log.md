@@ -79,3 +79,9 @@
 **Decision:** Project explicit safe fields in `OpsService.getCase()` (never returning `encryptedTmsKey`, raw `canonicalPayload`, or `tmsResponse`), require `OPS_AUTH_TOKEN` on `/ops` + `/api/ops/*` and `TMS_WEBHOOK_SECRET` on `/api/tms/webhooks/ndr-created` in production (`503` if unset, constant-time `timingSafeEqual` when set), add security headers/body limit/IP rate limits, harden `redactForLlm()`, and run the container as `USER node`.
 
 **Why:** Failing closed on internal/webhook routes prevents accidental exposure or spoofed NDR events in production while keeping the mandatory `/api/eval/*` endpoints open with no startup crash if optional webhook syncing is not configured.
+
+## 2026-12-23 — Add Telegram as a thin channel adapter (defer WhatsApp Business API)
+
+**Decision:** Integrate Telegram via `POST /api/channels/telegram/webhook` and `telegram_chat_links` (migration `0007`), delegating all messages to `EvaluationService`, gating `/demo` behind `TELEGRAM_ENABLE_DEMO=true`, and deferring Meta WhatsApp Business API beyond v1.
+
+**Why:** WhatsApp Business verification and template approval take longer than the remaining build window. Telegram gives judges an instant live demo with zero approval friction while keeping one single source of truth for safety, `STOP`, PII redaction, idempotency, and `/ops` human takeover/reply.

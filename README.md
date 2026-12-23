@@ -9,7 +9,7 @@ Core backend, evaluator endpoints, multilingual conversation pipeline (determini
 - **Local pilot eval (`npm run eval:pilot`):**
   - Deterministic single-turn parser baseline: `289/300 (96.3%)`
   - Full multi-turn `ConversationOrchestrator` replay: **`300/300 (100.0%)`**
-- **Unit tests (`npm test`):** `13/13` test files, `43/43` tests passing (`npm run typecheck` covers `src/`, `tests/`, and `scripts/`).
+- **Unit tests (`npm test`):** `14/14` test files, `48/48` tests passing (`npm run typecheck` covers `src/`, `tests/`, and `scripts/`).
 - **Verified live TMS sandbox host:** `https://d2fx6o52qv8n2b.cloudfront.net` (HTTP 200; `d1koyi9gmfyw6w.cloudfront.net` failed DNS resolution on 2026-12-23).
 - **Target submission date:** 26 Dec 2026, 11:59 PM IST (see [decision log](docs/decision-log.md)).
 
@@ -57,7 +57,10 @@ Copy `.env.example` to `.env` and configure:
 | `TMS_SYNC_API_KEY` | Optional tenant key enabling NDR poll reconciliation (immediate startup + periodic). |
 | `TMS_WEBHOOK_SECRET` | Secret verified on `x-tms-webhook-secret` (required in production; webhooks return `503` if unset). |
 | `OPS_AUTH_TOKEN` | Secret protecting `/ops` and `/api/ops/*` via Bearer or HTTP Basic auth (required in production; returns `503` if unset). |
-| `PUBLIC_BASE_URL` | Optional public HTTPS base URL; with `TMS_SYNC_API_KEY`, registers `/api/tms/webhooks/ndr-created` on startup. |
+| `TELEGRAM_BOT_TOKEN` | Optional Telegram Bot API token enabling `POST /api/channels/telegram/webhook` and `/ops` reply relay. |
+| `TELEGRAM_WEBHOOK_SECRET` | Secret verified on `x-telegram-bot-api-secret-token` (required in production when Telegram is enabled). |
+| `TELEGRAM_ENABLE_DEMO` | Optional (`false` by default). Set `true` on sandbox deployments to enable `/demo` and `t.me/<bot>?start=demo`. |
+| `PUBLIC_BASE_URL` | Optional public HTTPS base URL; auto-registers TMS and Telegram webhooks on startup when configured. |
 | `NDR_POLL_INTERVAL_MS` | Polling interval in ms (default `120000`, min `60000`). |
 | `AUTOMATION_CASE_COST_INR` | Configurable per-case cost assumption for estimated cost/rescue (default `1.5`). |
 
@@ -91,5 +94,5 @@ npm run db:migrate   # Apply Drizzle PostgreSQL migrations
 ## Deployment notes
 
 - Run a **single API replica** while reminder/recovery/poll timers and the per-key rate limiter are in-process.
-- Ensure migrations `drizzle/0005_loving_exiles.sql` and `drizzle/0006_easy_boomerang.sql` are committed and applied on deployment.
+- Ensure migrations `drizzle/0005_loving_exiles.sql`, `drizzle/0006_easy_boomerang.sql`, and `drizzle/0007_zippy_caretaker.sql` are committed and applied on deployment.
 - Keep `data/pilot-pack/` and `.env` out of Git (both are ignored).

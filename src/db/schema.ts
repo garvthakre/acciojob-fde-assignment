@@ -77,3 +77,11 @@ export const ndrInbox = pgTable("ndr_inbox", {
   receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
 }, (table) => [uniqueIndex("ndr_inbox_awb_idx").on(table.awb), index("ndr_inbox_received_idx").on(table.receivedAt)]);
+
+/** Maps Telegram private chats to durable conversations (no TMS keys stored here). */
+export const telegramChatLinks = pgTable("telegram_chat_links", {
+  chatId: varchar("chat_id", { length: 64 }).primaryKey(),
+  conversationId: uuid("conversation_id").notNull(),
+  awb: varchar("awb", { length: 64 }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [index("telegram_chat_links_conversation_idx").on(table.conversationId)]);

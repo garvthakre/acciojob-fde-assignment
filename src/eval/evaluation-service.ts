@@ -69,6 +69,11 @@ export class EvaluationService {
     return this.conversations.listMessages(conversationId);
   }
 
+  async getStatus(conversationId: string): Promise<{ awb: string; state: string } | null> {
+    const conversation = await this.conversations.get(conversationId);
+    return conversation ? { awb: conversation.awb, state: conversation.state } : null;
+  }
+
   runReminders(): Promise<number> {
     return new ReminderWorker(this.reminders, this.conversations).runOnce();
   }

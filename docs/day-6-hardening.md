@@ -126,6 +126,13 @@ Ran the exact Hinglish transcript against live Groq (`qwen/qwen3.8-27b`) with sy
 - **Readiness probe:** Added `GET /ready` running `SELECT 1` on PostgreSQL (`200` ready / `503` not ready) while keeping `GET /health` as liveness (`200`).
 - **Typecheck & CI:** Added `tsconfig.typecheck.json` (covering `src/`, `tests/`, and `scripts/`), `"typecheck"` npm script, and `.github/workflows/ci.yml` (`npm ci`, `typecheck`, `build`, `test`).
 
+## Telegram bot adapter (2026-12-23)
+
+- **Thin channel layer reusing core pipeline:** Added `src/channels/telegram-client.ts`, `src/channels/telegram-link-repository.ts`, and `src/channels/telegram-bot-service.ts`, plus Drizzle migration `drizzle/0007_zippy_caretaker.sql` (`telegram_chat_links` mapping `chat_id` → `conversation_id`, `awb`, `updated_at`; stores zero TMS keys).
+- **Commands & behavior:** Private chats only. Supports `/demo` and deep-link `/start demo` (explicitly gated by `TELEGRAM_ENABLE_DEMO=true` so real production hosts never expose sandbox tenant creation), `/start <AWB>` (uses `TMS_SYNC_API_KEY`), `/status`, `/reset`, and `/help`. Plain text forwards straight to `EvaluationService.receive()`, preserving `STOP` silence, PII redaction, Groq continuity, confirmation, idempotency, reminders, and `/ops` visibility.
+- **Ops-to-Telegram human reply relay:** When a human agent sends a reply from `/ops` (`POST /api/ops/cases/:id/messages`), if the conversation is linked to a Telegram chat, the reply is relayed automatically (relay failures log a warning without failing the persisted `/ops` response).
+- **Security:** `POST /api/channels/telegram/webhook` is optional (`503` when `TELEGRAM_BOT_TOKEN` is unset), fails closed with `503` in production if `TELEGRAM_WEBHOOK_SECRET` is unset, verifies `x-telegram-bot-api-secret-token` with `crypto.timingSafeEqual`, rate-limits per IP, redacts `x-telegram-bot-api-secret-token` in logs, and strips `TELEGRAM_BOT_TOKEN` from thrown API error strings. Auto-registers the webhook via `setWebhook` on startup when `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `PUBLIC_BASE_URL` are all set.
+
 ## Test fixes and additions
 
 - Fixed the 3 hardcoded `2026-12-22` date failures in `tests/tms-client.test.ts` and `tests/ambiguous-recovery.test.ts` by injecting a fixed clock.
@@ -143,7 +150,7 @@ Ran the exact Hinglish transcript against live Groq (`qwen/qwen3.8-27b`) with sy
 
 - `npm run typecheck` — **passed** (`src/`, `tests/`, and `scripts/`).
 - `npm run build` — **passed** (`tsc -p tsconfig.json`).
-- `npm test` — **13/13 test files, 43/43 tests passed** (includes `http-security.test.ts` covering constant-time auth, IP rate limiting, production key validation, fail-closed `503`/`401` on ops & webhooks, `/ready` DB check, security headers, `ops-metrics.test.ts` distinct-AWB rescue deduplication, plus expanded Indian phone/address redaction tests).
+- `npm test` — **14/14 test files, 48/48 tests passed** (includes `telegram-bot.test.ts` covering `/demo`, `/start <AWB>`, `/status`, `/reset`, `STOP` silence, non-private chat filtering, token redaction, `/ops` relay, and fail-closed webhook auth, plus `http-security.test.ts`, `ops-metrics.test.ts`, and expanded PII redaction tests).
 - `npm run eval:pilot`:
   - **Deterministic single-turn parser baseline:** **289/300 (96.3%)** (remaining 11 are multi-turn invalid-5-digit-pincode → corrected-6-digit-pincode cases).
   - **Full multi-turn `ConversationOrchestrator` replay:** **300/300 (100.0%)** (`address_update` 55/55, `close_politely` 20/20, `no_promise` 17/17, `no_reply` 21/21, `opt_out` 15/15, `prepaid` 31/31, `reattempt` 97/97, `redirect` 18/18, `rto` 26/26).

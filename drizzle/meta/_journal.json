@@ -50,6 +50,13 @@
       "when": 1798019001294,
       "tag": "0006_easy_boomerang",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798023119046,
+      "tag": "0007_zippy_caretaker",
+      "breakpoints": true
     }
   ]
 }

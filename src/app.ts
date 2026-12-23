@@ -3,6 +3,9 @@ import { z } from "zod";
 import { createDatabase } from "./db/client.js";
 import { EvaluationService } from "./eval/evaluation-service.js";
 import { createIntentExtractor } from "./ai/intent-extractor.js";
+import { TelegramBotService, telegramUpdateSchema } from "./channels/telegram-bot-service.js";
+import { TelegramClient } from "./channels/telegram-client.js";
+import { DrizzleTelegramLinkRepository } from "./channels/telegram-link-repository.js";
 import { NdrIngestionService } from "./ingestion/ndr-ingestion-service.js";
 import { NdrInboxRepository } from "./ingestion/ndr-inbox-repository.js";
 import { InMemoryIpRateLimiter, securityHeaders, verifyOpsAuth, verifyWebhookSecret } from "./security/http-security.js";
@@ -14,7 +17,9 @@ import { OpsService } from "./ops/ops-service.js";
 type AppOptions = {
   nodeEnv?: "development" | "test" | "production";
   databaseUrl: string; tmsBaseUrl: string; encryptionKey: string; llmProvider?: "disabled" | "groq"; groqApiKey?: string; groqModel?: string;
-  syncApiKey?: string; webhookSecret?: string; opsAuthToken?: string; publicBaseUrl?: string; pollIntervalMs?: number;
+  syncApiKey?: string; webhookSecret?: string; opsAuthToken?: string;
+  telegramBotToken?: string; telegramWebhookSecret?: string; telegramEnableDemo?: boolean;
+  publicBaseUrl?: string; pollIntervalMs?: number;
   automationCaseCostInr?: number;
 };
 
@@ -36,6 +41,7 @@ export function createApp(options: AppOptions) {
         "req.headers.authorization",
         "req.headers.cookie",
         'req.headers["x-tms-webhook-secret"]',
+        'req.headers["x-telegram-bot-api-secret-token"]',
         "req.body.tms_api_key",
         "req.body.text",
         "req.body.customer",
@@ -49,12 +55,15 @@ export function createApp(options: AppOptions) {
     ACTION_ENCRYPTION_KEY: options.encryptionKey, LLM_PROVIDER: options.llmProvider ?? "disabled",
     GROQ_API_KEY: options.groqApiKey, GROQ_MODEL: options.groqModel ?? "qwen/qwen3.8-27b",
     TMS_SYNC_API_KEY: options.syncApiKey, TMS_WEBHOOK_SECRET: options.webhookSecret, OPS_AUTH_TOKEN: options.opsAuthToken,
+    TELEGRAM_BOT_TOKEN: options.telegramBotToken, TELEGRAM_WEBHOOK_SECRET: options.telegramWebhookSecret,
+    TELEGRAM_ENABLE_DEMO: options.telegramEnableDemo ?? false,
     PUBLIC_BASE_URL: options.publicBaseUrl, NDR_POLL_INTERVAL_MS: options.pollIntervalMs ?? 120_000,
     AUTOMATION_CASE_COST_INR: options.automationCaseCostInr ?? 1.5
   }));
   const publicLimiter = new InMemoryIpRateLimiter(120, 60_000);
   const webhookLimiter = new InMemoryIpRateLimiter(60, 60_000);
   const opsLimiter = new InMemoryIpRateLimiter(120, 60_000);
+  const telegramLimiter = new InMemoryIpRateLimiter(120, 60_000);
 
   const checkRateLimit = (request: FastifyRequest, reply: FastifyReply, limiter: InMemoryIpRateLimiter): boolean => {
     const result = limiter.allow(request.ip || "unknown");
@@ -90,6 +99,14 @@ export function createApp(options: AppOptions) {
     : undefined;
   const ingestion = new NdrIngestionService(new NdrInboxRepository(database.db), syncClient);
   const ops = new OpsService(database.db, options.automationCaseCostInr ?? 1.5);
+  const telegramClient = options.telegramBotToken ? new TelegramClient(options.telegramBotToken) : undefined;
+  const telegramBot = telegramClient
+    ? new TelegramBotService(new DrizzleTelegramLinkRepository(database.db), evaluation, telegramClient, {
+        tmsBaseUrl: options.tmsBaseUrl,
+        syncApiKey: options.syncApiKey,
+        enableDemo: options.telegramEnableDemo ?? false
+      })
+    : undefined;
 
   const runNonOverlapping = (name: string, task: () => Promise<unknown>) => {
     let running = false;
@@ -118,6 +135,12 @@ export function createApp(options: AppOptions) {
         app.log.warn(error, "TMS webhook auto-registration failed; polling reconciliation remains active");
       });
     }
+  }
+  if (telegramClient && options.telegramWebhookSecret && options.publicBaseUrl) {
+    const telegramWebhookUrl = new URL("/api/channels/telegram/webhook", options.publicBaseUrl).toString();
+    void telegramClient.setWebhook(telegramWebhookUrl, options.telegramWebhookSecret).catch((error: unknown) => {
+      app.log.warn(error, "Telegram webhook auto-registration failed");
+    });
   }
 
   app.addHook("onClose", async () => {
@@ -170,6 +193,13 @@ export function createApp(options: AppOptions) {
     const result = await ops.sendAgentMessage(params.data.id, body.data.text);
     if (result.outcome === "not_found") return reply.code(404).send({ error: "Case not found" });
     if (result.outcome === "conflict") return reply.code(409).send({ error: result.error });
+    if (telegramBot) {
+      try {
+        await telegramBot.relayAgentReply(params.data.id, body.data.text);
+      } catch (error) {
+        request.log.warn(error, "Failed to relay human agent reply to Telegram");
+      }
+    }
     return result.data;
   });
   app.post("/api/ops/cases/:id/resolve", async (request, reply) => {
@@ -225,6 +255,30 @@ export function createApp(options: AppOptions) {
     } catch {
       return reply.code(400).send({ error: "Invalid NDR webhook payload" });
     }
+  });
+  app.post("/api/channels/telegram/webhook", async (request, reply) => {
+    if (!checkRateLimit(request, reply, telegramLimiter)) return;
+    if (!telegramBot) {
+      return reply.code(503).send({ error: "Telegram bot is not configured" });
+    }
+    if (options.telegramWebhookSecret) {
+      const provided = typeof request.headers["x-telegram-bot-api-secret-token"] === "string"
+        ? request.headers["x-telegram-bot-api-secret-token"]
+        : undefined;
+      if (!verifyWebhookSecret(provided, options.telegramWebhookSecret)) {
+        return reply.code(401).send({ error: "Invalid webhook credential" });
+      }
+    } else if (nodeEnv === "production") {
+      return reply.code(503).send({ error: "Telegram webhook authentication is not configured" });
+    }
+    const parsed = telegramUpdateSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid Telegram update payload" });
+    try {
+      await telegramBot.handleUpdate(parsed.data);
+    } catch (error) {
+      request.log.error(error, "Failed to process Telegram update");
+    }
+    return { ok: true };
   });
   app.get("/chat/:id", async (request, reply) => {
     const params = conversationParams.safeParse(request.params);
