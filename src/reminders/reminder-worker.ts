@@ -19,11 +19,15 @@ export class ReminderWorker {
         await this.reminders.cancel(reminder.conversationId);
         continue;
       }
+      const now = this.now();
       const message: Message = {
         id: randomUUID(), conversationId: conversation.id, direction: "OUTBOUND",
-        text: messageFor(conversation.language, "reminder"), createdAt: this.now()
+        text: messageFor(conversation.language, "reminder"), createdAt: now
       };
       await this.conversations.addMessage(message);
+      conversation.state = "HUMAN_QUEUE";
+      conversation.updatedAt = now;
+      await this.conversations.save(conversation);
       await this.reminders.markSent(reminder.id);
       sent += 1;
     }

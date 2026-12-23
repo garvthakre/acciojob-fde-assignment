@@ -31,15 +31,26 @@ export type ReattemptDraft = {
   slot: "morning" | "afternoon" | "evening" | null;
 };
 
+export type AddressDraft = {
+  line1: string | null;
+  landmark: string | null;
+  city: string | null;
+  pincode: string | null;
+};
+
 export type Conversation = {
   id: string;
   awb: string;
+  brand: string;
+  productName: string | null;
+  attemptedAt: Date | null;
   reason: NdrReason;
   state: ConversationState;
   language: ConversationLanguage;
   customerCity: string;
   pendingOutcome: PendingOutcome | null;
   reattemptDraft: ReattemptDraft | null;
+  addressDraft: AddressDraft | null;
   encryptedTmsKey: string;
   optedOutAt: Date | null;
   owner: "AUTOMATION" | "HUMAN";

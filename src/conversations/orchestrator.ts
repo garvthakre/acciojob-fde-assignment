@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { DeliveryActionService } from "../actions/action-service.js";
-import type { IntentExtractor } from "../ai/intent-extractor.js";
+import type { ChatHistoryTurn, IntentExtractor } from "../ai/intent-extractor.js";
 import { DisabledIntentExtractor } from "../ai/intent-extractor.js";
 import { validateReattempt } from "../actions/validation.js";
-import { openingMessage, messageFor } from "./copy.js";
-import { extractOutcome, extractReattemptDraft, isAffirmative } from "./parse.js";
+import { formatOutcomeSummary, openingMessage, messageFor } from "./copy.js";
+import { extractAddressDraft, extractOutcome, extractReattemptDraft, isAffirmative, isAnySlot, isNegative } from "./parse.js";
 import type { ConversationRepository } from "./repository.js";
-import { asksForPromise, detectLanguage, isAbusive, isGreeting, isOffTopic, isStop } from "./safety.js";
+import { asksForPromise, containsForbiddenPromise, detectLanguage, isAbusive, isGreeting, isOffTopic, isStop } from "./safety.js";
 import type { Conversation, ConversationLanguage, Message, NdrReason } from "./types.js";
 
 type PincodeChecker = { checkPincode(pincode: string): Promise<unknown> };
+type OptOutIncompleteHook = (input: { awb: string; conversationId: string; status: string; actionId: string; error: string | null }) => Promise<void>;
 
 export class ConversationOrchestrator {
   constructor(
@@ -17,17 +18,18 @@ export class ConversationOrchestrator {
     private readonly actions: DeliveryActionService,
     private readonly pincodeChecker: PincodeChecker,
     private readonly intentExtractor: IntentExtractor = new DisabledIntentExtractor(),
-    private readonly now: () => Date = () => new Date()
+    private readonly now: () => Date = () => new Date(),
+    private readonly onOptOutIncomplete?: OptOutIncompleteHook
   ) {}
 
-  async start(input: { awb: string; reason: NdrReason; encryptedTmsKey: string; language?: ConversationLanguage; city?: string }): Promise<{ conversation: Conversation; messages: Message[] }> {
+  async start(input: { awb: string; brand?: string; productName?: string | null; attemptedAt?: Date | null; reason: NdrReason; encryptedTmsKey: string; language?: ConversationLanguage; city?: string }): Promise<{ conversation: Conversation; messages: Message[] }> {
     const timestamp = this.now();
     const language = input.language ?? "en";
     const conversation: Conversation = {
-      id: randomUUID(), awb: input.awb, reason: input.reason, language, customerCity: input.city ?? "", state: input.reason === "ADDRESS_ISSUE" ? "COLLECTING_ADDRESS" : "OPEN",
-      pendingOutcome: null, reattemptDraft: null, encryptedTmsKey: input.encryptedTmsKey, optedOutAt: null, owner: "AUTOMATION", createdAt: timestamp, updatedAt: timestamp
+      id: randomUUID(), awb: input.awb, brand: input.brand ?? "your brand", productName: input.productName ?? null, attemptedAt: input.attemptedAt ?? null, reason: input.reason, language, customerCity: input.city ?? "", state: input.reason === "ADDRESS_ISSUE" ? "COLLECTING_ADDRESS" : "OPEN",
+      pendingOutcome: null, reattemptDraft: null, addressDraft: null, encryptedTmsKey: input.encryptedTmsKey, optedOutAt: null, owner: "AUTOMATION", createdAt: timestamp, updatedAt: timestamp
     };
-    const message: Message = { id: randomUUID(), conversationId: conversation.id, direction: "OUTBOUND", text: openingMessage(language, input.reason), createdAt: timestamp };
+    const message: Message = { id: randomUUID(), conversationId: conversation.id, direction: "OUTBOUND", text: openingMessage(language, conversation), createdAt: timestamp };
     await this.repository.create(conversation, message);
     return { conversation, messages: [message] };
   }
@@ -36,6 +38,11 @@ export class ConversationOrchestrator {
     const conversation = await this.repository.get(conversationId);
     if (!conversation) throw new Error("Conversation not found");
     if (conversation.owner === "HUMAN" || conversation.state === "HUMAN_OWNED" || conversation.state === "RESOLVED" || conversation.state === "CLOSED_POLITELY" || conversation.state === "PENDING_WRITE") return [];
+    const priorMessages = await this.repository.listMessages(conversationId);
+    const recentMessages: ChatHistoryTurn[] = priorMessages.slice(-4).map((message) => ({
+      role: message.direction === "INBOUND" ? "customer" : "agent",
+      text: message.text
+    }));
     const inbound: Message = { id: randomUUID(), conversationId, direction: "INBOUND", text, createdAt: this.now() };
     await this.repository.addMessage(inbound);
 
@@ -43,7 +50,16 @@ export class ConversationOrchestrator {
     conversation.language = detectLanguage(text, conversation.language);
     let response: string;
     if (isStop(text)) {
-      await this.actions.execute(conversation.awb, "OPT_OUT", {});
+      const optOutResult = await this.actions.execute(conversation.awb, "OPT_OUT", {});
+      if (optOutResult.status !== "SUCCEEDED") {
+        await this.onOptOutIncomplete?.({
+          awb: conversation.awb,
+          conversationId,
+          status: optOutResult.status,
+          actionId: optOutResult.id,
+          error: optOutResult.lastError
+        });
+      }
       conversation.state = "OPTED_OUT";
       conversation.optedOutAt = this.now();
       response = messageFor(conversation.language, "optOut");
@@ -53,7 +69,14 @@ export class ConversationOrchestrator {
     } else if (asksForPromise(text)) {
       response = messageFor(conversation.language, "noPromise");
     } else if (isGreeting(text)) {
-      response = "Hi! I can help reschedule this delivery, update the address, switch to prepaid, or arrange a return. What would you prefer?";
+      response = await this.compose(
+        conversation,
+        "Greet the customer briefly and ask how you can help with this delivery.",
+        [reasonFact(conversation.reason)],
+        messageFor(conversation.language, "redirect"),
+        text,
+        recentMessages
+      );
     } else if (isOffTopic(text)) {
       response = messageFor(conversation.language, "redirect");
     } else if (conversation.state === "AWAITING_CONFIRMATION" && conversation.pendingOutcome && isAffirmative(text)) {
@@ -63,10 +86,41 @@ export class ConversationOrchestrator {
         response = messageFor(conversation.language, "resolved");
       } else {
         conversation.state = "PENDING_WRITE";
-        response = "We have received your request and are confirming the delivery update."
+        response = messageFor(conversation.language, "pendingWrite");
       }
+    } else if (conversation.state === "AWAITING_CONFIRMATION" && conversation.pendingOutcome && isNegative(text)) {
+      const previousType = conversation.pendingOutcome.type;
+      conversation.pendingOutcome = null;
+      conversation.state = previousType === "ADDRESS_UPDATE" ? "COLLECTING_ADDRESS" : "OPEN";
+      response = messageFor(conversation.language, "confirmCancelled");
     } else {
       let outcome = extractOutcome(text, this.now(), conversation.customerCity);
+      if (!outcome && (conversation.state === "COLLECTING_ADDRESS" || conversation.addressDraft || /\b(flat|house|plot|street|sector|nagar|colony|apartments?|address)\b|पता|முகவரி/iu.test(text))) {
+        const partialAddress = extractAddressDraft(text, conversation.customerCity);
+        const hasAddressInput = Boolean(partialAddress.line1 || partialAddress.landmark || (conversation.addressDraft && partialAddress.pincode));
+        if (hasAddressInput) {
+          const merged = {
+            line1: partialAddress.line1 ?? conversation.addressDraft?.line1 ?? null,
+            landmark: partialAddress.landmark ?? conversation.addressDraft?.landmark ?? null,
+            city: partialAddress.city ?? conversation.addressDraft?.city ?? conversation.customerCity,
+            pincode: partialAddress.pincode ?? conversation.addressDraft?.pincode ?? null
+          };
+          conversation.reattemptDraft = null;
+          conversation.addressDraft = merged;
+          conversation.state = "COLLECTING_ADDRESS";
+          if (merged.line1 && merged.landmark && merged.pincode) {
+            outcome = {
+              type: "ADDRESS_UPDATE",
+              payload: { line1: merged.line1, landmark: merged.landmark, city: merged.city ?? conversation.customerCity, pincode: merged.pincode }
+            };
+          } else {
+            return this.persistAndReply(
+              conversation,
+              messageFor(conversation.language, merged.line1 && merged.landmark ? "needPincode" : "needAddress")
+            );
+          }
+        }
+      }
       if (!outcome) {
         const partial = extractReattemptDraft(text, this.now());
         if (partial.date || partial.slot) {
@@ -79,30 +133,89 @@ export class ConversationOrchestrator {
               validateReattempt({ date: draft.date, slot: "morning" }, this.now());
             } catch {
               conversation.reattemptDraft = null;
-              response = "That date is not available. Please choose a date from today to the next 3 days, excluding Sunday.";
-              conversation.updatedAt = this.now();
-              await this.repository.save(conversation);
-              const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
-              await this.repository.addMessage(outbound);
-              return [outbound];
+              conversation.state = "COLLECTING_REATTEMPT";
+              return this.persistAndReply(conversation, messageFor(conversation.language, "invalidDate"));
             }
           }
           conversation.reattemptDraft = draft;
           if (draft.date && draft.slot) outcome = { type: "REATEMPT", payload: { date: draft.date, slot: draft.slot } };
           else {
+            conversation.state = "COLLECTING_REATTEMPT";
             response = draft.date
-              ? `Got it — ${friendlyDate(draft.date)}. Please choose morning, afternoon, or evening.`
-              : `Morning, afternoon, or evening works. Please choose a date from today to the next 3 days (not Sunday).`;
-            conversation.updatedAt = this.now();
-            await this.repository.save(conversation);
-            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
-            await this.repository.addMessage(outbound);
-            return [outbound];
+              ? messageFor(conversation.language, isAnySlot(text) ? "anySlotForDate" : "needSlotForDate", { date: friendlyDate(draft.date, conversation.language) })
+              : messageFor(conversation.language, "needDateForSlot", { slot: localizedSlot(draft.slot!, conversation.language) });
+            return this.persistAndReply(conversation, response);
           }
         }
       }
+      if (!outcome && isAnySlot(text)) {
+        if (conversation.reattemptDraft?.date) {
+          conversation.state = "COLLECTING_REATTEMPT";
+          return this.persistAndReply(
+            conversation,
+            messageFor(conversation.language, "anySlotForDate", { date: friendlyDate(conversation.reattemptDraft.date, conversation.language) })
+          );
+        }
+        return this.persistAndReply(conversation, messageFor(conversation.language, "needSlot"));
+      }
       if (!outcome) {
-        const extracted = await this.intentExtractor.extract({ text, reason: conversation.reason, language: conversation.language, todayIst: istDate(this.now()) });
+        const extracted = await this.intentExtractor.extract({
+          text,
+          reason: conversation.reason,
+          language: conversation.language,
+          todayIst: istDate(this.now()),
+          state: conversation.state,
+          knownDate: conversation.reattemptDraft?.date,
+          knownSlot: conversation.reattemptDraft?.slot,
+          recentMessages
+        });
+        if (extracted) conversation.language = extracted.language;
+        if (extracted?.intent === "explain_issue") {
+          response = await this.compose(
+            conversation,
+            "Explain the delivery issue clearly in the requested language, then offer the supported next steps.",
+            [reasonFact(conversation.reason), `Brand: ${conversation.brand}`, conversation.productName ? `Product: ${conversation.productName}` : ""].filter(Boolean),
+            messageFor(conversation.language, "redirect"),
+            text,
+            recentMessages
+          );
+          return this.persistAndReply(conversation, response);
+        }
+        if (extracted?.intent === "ask_options" || extracted?.intent === "clarification" || extracted?.intent === "unknown") {
+          const goal = conversation.reattemptDraft?.date
+            ? "Keep the already selected delivery date and politely ask the customer to choose morning, afternoon, or evening slot."
+            : "Clarify how you can help with this delivery without repeating a prior apology. Ask one short question.";
+          const fallback = conversation.reattemptDraft?.date
+            ? messageFor(conversation.language, "anySlotForDate", { date: friendlyDate(conversation.reattemptDraft.date, conversation.language) })
+            : messageFor(conversation.language, "redirect");
+          response = await this.compose(conversation, goal, [reasonFact(conversation.reason)], fallback, text, recentMessages);
+          return this.persistAndReply(conversation, response);
+        }
+        if (extracted?.intent === "human_handoff") {
+          conversation.state = "HUMAN_QUEUE";
+          response = await this.compose(
+            conversation,
+            "Tell the customer that a support teammate will take over. Do not promise a specific time.",
+            [],
+            messageFor(conversation.language, "humanQueue"),
+            text,
+            recentMessages
+          );
+          return this.persistAndReply(conversation, response);
+        }
+        if (extracted?.intent === "address_update") {
+          conversation.reattemptDraft = null;
+          conversation.state = "COLLECTING_ADDRESS";
+          response = await this.compose(
+            conversation,
+            "Ask for the corrected delivery address fields (house/flat, landmark, city, 6-digit pincode) needed to proceed.",
+            [],
+            messageFor(conversation.language, "needAddress"),
+            text,
+            recentMessages
+          );
+          return this.persistAndReply(conversation, response);
+        }
         if (extracted?.intent === "prepaid") outcome = { type: "PREPAID", payload: { mode: "prepaid" } };
         if (extracted?.intent === "rto") outcome = { type: "RTO", payload: { reason: "Customer requested return" } };
         if (extracted?.intent === "reattempt") {
@@ -111,53 +224,88 @@ export class ConversationOrchestrator {
           conversation.reattemptDraft = draft;
           if (draft.date && draft.slot) outcome = { type: "REATEMPT", payload: { date: draft.date, slot: draft.slot } };
           else {
-            response = draft.date ? "Please choose morning, afternoon, or evening for the delivery." : messageFor(conversation.language, "needSlot");
-            conversation.updatedAt = this.now();
-            await this.repository.save(conversation);
-            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
-            await this.repository.addMessage(outbound);
-            return [outbound];
+            conversation.state = "COLLECTING_REATTEMPT";
+            response = draft.date
+              ? messageFor(conversation.language, isAnySlot(text) ? "anySlotForDate" : "needSlotForDate", { date: friendlyDate(draft.date, conversation.language) })
+              : messageFor(conversation.language, "needSlot");
+            return this.persistAndReply(conversation, response);
           }
         }
       }
       if (!outcome) {
-        response = conversation.state === "COLLECTING_ADDRESS" ? messageFor(conversation.language, "needAddress") : messageFor(conversation.language, "needSlot");
+        if (conversation.state === "AWAITING_CONFIRMATION" && conversation.pendingOutcome) {
+          response = messageFor(conversation.language, "confirm", { summary: formatOutcomeSummary(conversation.pendingOutcome, conversation.language) });
+        } else if (conversation.state === "COLLECTING_ADDRESS") {
+          response = messageFor(conversation.language, conversation.addressDraft?.line1 && conversation.addressDraft?.landmark ? "needPincode" : "needAddress");
+        } else if (conversation.reattemptDraft?.date) {
+          response = messageFor(conversation.language, "needSlotForDate", { date: friendlyDate(conversation.reattemptDraft.date, conversation.language) });
+        } else if (conversation.reattemptDraft?.slot) {
+          response = messageFor(conversation.language, "needDateForSlot", { slot: localizedSlot(conversation.reattemptDraft.slot, conversation.language) });
+        } else {
+          response = messageFor(conversation.language, "redirect");
+        }
       } else {
         if (outcome.type === "REATEMPT") {
           try {
             validateReattempt(outcome.payload, this.now());
           } catch {
             conversation.reattemptDraft = null;
-            response = messageFor(conversation.language, "needSlot");
-            conversation.updatedAt = this.now();
-            await this.repository.save(conversation);
-            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
-            await this.repository.addMessage(outbound);
-            return [outbound];
+            conversation.state = "COLLECTING_REATTEMPT";
+            return this.persistAndReply(conversation, messageFor(conversation.language, "invalidDate"));
           }
         }
         if (outcome.type === "ADDRESS_UPDATE") {
           const pincodeResult = await this.pincodeChecker.checkPincode(outcome.payload.pincode);
           if (!isServiceable(pincodeResult)) {
-            response = messageFor(conversation.language, "needPincode");
-            conversation.updatedAt = this.now();
-            await this.repository.save(conversation);
-            const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
-            await this.repository.addMessage(outbound);
-            return [outbound];
+            conversation.addressDraft = {
+              line1: outcome.payload.line1,
+              landmark: outcome.payload.landmark,
+              city: outcome.payload.city,
+              pincode: null
+            };
+            conversation.state = "COLLECTING_ADDRESS";
+            return this.persistAndReply(conversation, messageFor(conversation.language, "needPincode"));
           }
         }
         conversation.pendingOutcome = outcome;
         conversation.reattemptDraft = null;
+        conversation.addressDraft = null;
         conversation.state = "AWAITING_CONFIRMATION";
-        response = messageFor(conversation.language, "confirm", { summary: summarize(outcome) });
+        response = messageFor(conversation.language, "confirm", { summary: formatOutcomeSummary(outcome, conversation.language) });
       }
     }
+    return this.persistAndReply(conversation, response);
+  }
+
+  private async persistAndReply(conversation: Conversation, response: string): Promise<Message[]> {
     conversation.updatedAt = this.now();
     await this.repository.save(conversation);
-    const outbound: Message = { id: randomUUID(), conversationId, direction: "OUTBOUND", text: response, createdAt: this.now() };
+    const outbound: Message = { id: randomUUID(), conversationId: conversation.id, direction: "OUTBOUND", text: response, createdAt: this.now() };
     await this.repository.addMessage(outbound);
     return [outbound];
+  }
+
+  private async compose(
+    conversation: Conversation,
+    goal: string,
+    facts: string[],
+    fallback: string,
+    customerMessage: string,
+    recentMessages: ChatHistoryTurn[]
+  ): Promise<string> {
+    const composed = await this.intentExtractor.compose?.({
+      language: conversation.language,
+      goal,
+      facts,
+      allowedOptions: ["reschedule delivery", "update address", "switch to prepaid", "return order"],
+      state: conversation.state,
+      knownDate: conversation.reattemptDraft?.date ?? null,
+      knownSlot: conversation.reattemptDraft?.slot ?? null,
+      customerMessage,
+      recentMessages
+    });
+    if (!composed || containsForbiddenPromise(composed)) return fallback;
+    return composed;
   }
 }
 
@@ -167,8 +315,15 @@ function istDate(now: Date): string {
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
-function friendlyDate(date: string): string {
-  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "long" }).format(new Date(`${date}T00:00:00.000Z`));
+function friendlyDate(date: string, language: ConversationLanguage): string {
+  const locale = language === "hi" ? "hi-IN" : language === "ta" ? "ta-IN" : "en-IN";
+  return new Intl.DateTimeFormat(locale, { timeZone: "Asia/Kolkata", day: "numeric", month: "long" }).format(new Date(`${date}T00:00:00.000Z`));
+}
+
+function localizedSlot(slot: "morning" | "afternoon" | "evening", language: ConversationLanguage): string {
+  if (language === "hi") return slot === "morning" ? "सुबह" : slot === "afternoon" ? "दोपहर" : "शाम";
+  if (language === "ta") return slot === "morning" ? "காலை" : slot === "afternoon" ? "மதியம்" : "மாலை";
+  return slot.charAt(0).toUpperCase() + slot.slice(1);
 }
 
 function isServiceable(result: unknown): boolean {
@@ -176,9 +331,10 @@ function isServiceable(result: unknown): boolean {
   return false;
 }
 
-function summarize(outcome: NonNullable<Conversation["pendingOutcome"]>): string {
-  if (outcome.type === "REATEMPT") return `delivery on ${outcome.payload.date}, ${outcome.payload.slot}`;
-  if (outcome.type === "ADDRESS_UPDATE") return `address ${outcome.payload.line1}, near ${outcome.payload.landmark}, ${outcome.payload.city} ${outcome.payload.pincode}`;
-  if (outcome.type === "PREPAID") return "change payment mode to prepaid";
-  return "return this order";
+function reasonFact(reason: NdrReason): string {
+  if (reason === "CUSTOMER_NOT_REACHABLE") return "The courier could not reach the customer during the delivery attempt.";
+  if (reason === "ADDRESS_ISSUE") return "The delivery needs corrected address details.";
+  if (reason === "COD_NOT_READY") return "Cash payment could not be collected at delivery.";
+  if (reason === "CUSTOMER_REFUSED") return "The order was marked as refused during delivery.";
+  return "The customer requested a later delivery.";
 }

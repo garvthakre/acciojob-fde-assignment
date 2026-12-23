@@ -1,6 +1,6 @@
 import type { DeliveryActionPayload } from "../domain/actions.js";
 import { TmsAmbiguousWriteError, TmsHttpError } from "./errors.js";
-import { PerKeyRateLimiter, systemSleeper, type Sleeper } from "./rate-limiter.js";
+import { PerKeyRateLimiter, sharedTmsRateLimiter, systemSleeper, type RequestPriority, type Sleeper } from "./rate-limiter.js";
 import type { NdrEvent, PaginatedNdrResponse, Shipment } from "./types.js";
 
 type FetchLike = typeof fetch;
@@ -13,6 +13,7 @@ type TmsClientOptions = {
   sleeper?: Sleeper;
   random?: () => number;
   maxAttempts?: number;
+  defaultPriority?: RequestPriority;
 };
 
 function retryAfterMilliseconds(header: string | null): number | undefined {
@@ -34,20 +35,22 @@ export class TmsClient {
   private readonly sleeper: Sleeper;
   private readonly random: () => number;
   private readonly maxAttempts: number;
+  private readonly defaultPriority: RequestPriority;
 
   constructor(private readonly options: TmsClientOptions) {
     this.fetchFn = options.fetchFn ?? fetch;
-    this.limiter = options.limiter ?? new PerKeyRateLimiter();
+    this.limiter = options.limiter ?? sharedTmsRateLimiter;
     this.sleeper = options.sleeper ?? systemSleeper;
     this.random = options.random ?? Math.random;
     this.maxAttempts = options.maxAttempts ?? 4;
+    this.defaultPriority = options.defaultPriority ?? "high";
   }
 
   async listOpenNdrs(): Promise<NdrEvent[]> {
     const events: NdrEvent[] = [];
     let page: number | null = 1;
     while (page !== null) {
-      const response: PaginatedNdrResponse = await this.request(`/v1/ndr?status=open&page=${page}&per_page=50`);
+      const response: PaginatedNdrResponse = await this.request(`/v1/ndr?status=open&page=${page}&per_page=50`, { priority: "background" });
       events.push(...(response.data ?? response.ndr ?? response.events ?? []));
       page = response.next_page;
     }
@@ -58,8 +61,8 @@ export class TmsClient {
     return this.request(`/v1/ndr?awb=${encodeURIComponent(awb)}`);
   }
 
-  getShipment(awb: string): Promise<Shipment> {
-    return this.request(`/v1/shipments/${encodeURIComponent(awb)}`);
+  getShipment(awb: string, priority?: RequestPriority): Promise<Shipment> {
+    return this.request(`/v1/shipments/${encodeURIComponent(awb)}`, { priority });
   }
 
   checkPincode(pincode: string): Promise<unknown> {
@@ -85,16 +88,17 @@ export class TmsClient {
   }
 
   async registerWebhook(url: string): Promise<unknown> {
-    return this.request("/v1/webhooks", { method: "POST", body: { url } });
+    return this.request("/v1/webhooks", { method: "POST", body: { url }, priority: "background" });
   }
 
   private async request<T>(
     path: string,
-    options: { method?: "POST"; headers?: Record<string, string>; body?: unknown } = {}
+    options: { method?: "POST"; headers?: Record<string, string>; body?: unknown; priority?: RequestPriority } = {}
   ): Promise<T> {
     let lastError: unknown;
+    const priority = options.priority ?? this.defaultPriority;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
-      await this.limiter.acquire(this.options.apiKey);
+      await this.limiter.acquire(this.options.apiKey, priority);
       try {
         const response = await this.fetchFn(new URL(path, this.options.baseUrl), {
           method: options.method ?? "GET",

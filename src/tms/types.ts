@@ -7,6 +7,7 @@ export type NdrEvent = {
   payment_mode: string;
   customer?: { preferred_language?: string | null };
   address?: { city?: string };
+  items?: Array<{ name?: string }>;
 };
 
 export type PaginatedNdrResponse = {

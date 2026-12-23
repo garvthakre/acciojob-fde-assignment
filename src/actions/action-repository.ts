@@ -2,6 +2,7 @@ import type { DeliveryAction } from "../domain/actions.js";
 
 export interface ActionRepository {
   createOrGet(action: DeliveryAction): Promise<{ action: DeliveryAction; created: boolean }>;
+  listUnknown(): Promise<DeliveryAction[]>;
   incrementAttempts(id: string): Promise<DeliveryAction>;
   markSucceeded(id: string, response: unknown): Promise<DeliveryAction>;
   markUnknown(id: string, error: string): Promise<DeliveryAction>;
@@ -18,6 +19,12 @@ export class InMemoryActionRepository implements ActionRepository {
     if (existing) return { action: { ...existing }, created: false };
     this.actionsByKey.set(action.idempotencyKey, { ...action });
     return { action: { ...action }, created: true };
+  }
+
+  async listUnknown(): Promise<DeliveryAction[]> {
+    return [...this.actionsByKey.values()]
+      .filter((action) => action.status === "UNKNOWN")
+      .map((action) => ({ ...action }));
   }
 
   async incrementAttempts(id: string): Promise<DeliveryAction> {

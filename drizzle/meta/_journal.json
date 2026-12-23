@@ -36,6 +36,20 @@
       "when": 1797935692993,
       "tag": "0004_safe_mysterio",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797938239572,
+      "tag": "0005_loving_exiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798019001294,
+      "tag": "0006_easy_boomerang",
+      "breakpoints": true
     }
   ]
 }

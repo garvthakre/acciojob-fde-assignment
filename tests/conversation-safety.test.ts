@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksForPromise, detectLanguage, isAbusive, isOffTopic, isStop } from "../src/conversations/safety.js";
+import { asksForPromise, containsForbiddenPromise, detectLanguage, isAbusive, isOffTopic, isStop } from "../src/conversations/safety.js";
 
 describe("conversation safety rules", () => {
   it("detects STOP before agent interpretation", () => {
@@ -13,8 +13,14 @@ describe("conversation safety rules", () => {
     expect(asksForPromise("Discount do toh le lunga")).toBe(true);
   });
 
-  it("switches script-based replies to Hindi and Tamil", () => {
+  it("switches script-based and Roman Hindi replies properly", () => {
     expect(detectLanguage("हाँ चाहिए")).toBe("hi");
     expect(detectLanguage("ஆம் சரி")).toBe("ta");
+    expect(detectLanguage("hii kya hua mujhe hindi m smjhaye")).toBe("hinglish");
+  });
+
+  it("flags unauthorized promise language while allowing explicit refusals", () => {
+    expect(containsForbiddenPromise("We can give you a 10% discount.")).toBe(true);
+    expect(containsForbiddenPromise("I cannot offer a discount or refund.")).toBe(false);
   });
 });

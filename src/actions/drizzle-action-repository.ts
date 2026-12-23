@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type * as schema from "../db/schema.js";
 import { deliveryActions } from "../db/schema.js";
@@ -56,6 +56,16 @@ export class DrizzleActionRepository implements ActionRepository {
       .limit(1);
     if (!existing[0]) throw new Error("Action insert conflicted but the existing action could not be read");
     return { action: toDomain(existing[0]), created: false };
+  }
+
+  async listUnknown(): Promise<DeliveryAction[]> {
+    const rows = await this.db
+      .select()
+      .from(deliveryActions)
+      .where(eq(deliveryActions.status, "UNKNOWN"))
+      .orderBy(asc(deliveryActions.updatedAt))
+      .limit(25);
+    return rows.map(toDomain);
   }
 
   async incrementAttempts(id: string): Promise<DeliveryAction> {

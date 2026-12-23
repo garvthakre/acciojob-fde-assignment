@@ -43,4 +43,25 @@ describe("TMS rate limits and backoff", () => {
     await expect(client.getShipment("DLV123")).resolves.toMatchObject({ awb: "DLV123" });
     expect(waits).toEqual([2_000]);
   });
+
+  it("reserves tenant capacity for high-priority customer writes over background sync", async () => {
+    let now = 0;
+    const waits: number[] = [];
+    const limiter = new PerKeyRateLimiter(3, 1_000, () => now, {
+      sleep: async (milliseconds) => {
+        waits.push(milliseconds);
+        now += milliseconds;
+      }
+    }, 2);
+
+    await limiter.acquire("tenant-A", "background");
+    await limiter.acquire("tenant-A", "background");
+    // Interactive write still proceeds immediately using reserved capacity.
+    await limiter.acquire("tenant-A", "high");
+    expect(waits).toEqual([]);
+
+    // Next background call waits until history shrinks below the background budget.
+    await limiter.acquire("tenant-A", "background");
+    expect(waits).toEqual([1_000]);
+  });
 });

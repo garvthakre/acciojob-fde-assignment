@@ -13,12 +13,16 @@ function toConversation(row: ConversationRow): Conversation {
   return {
     id: row.id,
     awb: row.awb,
+    brand: row.brand,
+    productName: row.productName,
+    attemptedAt: row.attemptedAt,
     reason: row.reason as Conversation["reason"],
     state: row.status as Conversation["state"],
     language: (row.language ?? "en") as Conversation["language"],
     customerCity: row.customerCity,
     pendingOutcome: row.pendingOutcome as Conversation["pendingOutcome"],
     reattemptDraft: row.reattemptDraft as Conversation["reattemptDraft"],
+    addressDraft: row.addressDraft as Conversation["addressDraft"],
     encryptedTmsKey: row.encryptedTmsKey,
     optedOutAt: row.optedOutAt,
     owner: row.owner as Conversation["owner"],
@@ -37,8 +41,8 @@ export class DrizzleConversationRepository implements ConversationRepository {
   async create(conversation: Conversation, firstMessage: Message): Promise<void> {
     await this.db.transaction(async (transaction) => {
       await transaction.insert(conversations).values({
-        id: conversation.id, awb: conversation.awb, reason: conversation.reason, status: conversation.state,
-        language: conversation.language, customerCity: conversation.customerCity, pendingOutcome: conversation.pendingOutcome, reattemptDraft: conversation.reattemptDraft,
+        id: conversation.id, awb: conversation.awb, brand: conversation.brand, productName: conversation.productName, attemptedAt: conversation.attemptedAt, reason: conversation.reason, status: conversation.state,
+        language: conversation.language, customerCity: conversation.customerCity, pendingOutcome: conversation.pendingOutcome, reattemptDraft: conversation.reattemptDraft, addressDraft: conversation.addressDraft,
         encryptedTmsKey: conversation.encryptedTmsKey, optedOutAt: conversation.optedOutAt, owner: conversation.owner,
         createdAt: conversation.createdAt, updatedAt: conversation.updatedAt
       });
@@ -57,7 +61,7 @@ export class DrizzleConversationRepository implements ConversationRepository {
   async save(conversation: Conversation): Promise<void> {
     await this.db.update(conversations).set({
       status: conversation.state, language: conversation.language, customerCity: conversation.customerCity,
-      pendingOutcome: conversation.pendingOutcome, reattemptDraft: conversation.reattemptDraft, optedOutAt: conversation.optedOutAt,
+      pendingOutcome: conversation.pendingOutcome, reattemptDraft: conversation.reattemptDraft, addressDraft: conversation.addressDraft, optedOutAt: conversation.optedOutAt,
       owner: conversation.owner, updatedAt: conversation.updatedAt
     }).where(eq(conversations.id, conversation.id));
   }

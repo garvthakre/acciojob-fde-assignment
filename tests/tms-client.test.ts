@@ -4,6 +4,7 @@ import { DeliveryActionService } from "../src/actions/action-service.js";
 import { TmsClient } from "../src/tms/tms-client.js";
 
 const baseUrl = "https://sandbox.example.test";
+const fixedNow = new Date("2026-12-22T09:00:00.000Z");
 
 describe("TMS write safety", () => {
   it("reuses one idempotency key after a lost response", async () => {
@@ -23,7 +24,7 @@ describe("TMS write safety", () => {
       sleeper: { sleep: async () => undefined },
       random: () => 0
     });
-    const service = new DeliveryActionService(new InMemoryActionRepository(), client);
+    const service = new DeliveryActionService(new InMemoryActionRepository(), client, () => fixedNow);
 
     const action = await service.execute("DLV123", "REATEMPT", {
       date: "2026-12-22",
@@ -45,7 +46,7 @@ describe("TMS write safety", () => {
       return new Response(JSON.stringify({ scheduled: true }), { status: 200 });
     };
     const client = new TmsClient({ baseUrl, apiKey: "tenant-key", fetchFn });
-    const service = new DeliveryActionService(new InMemoryActionRepository(), client);
+    const service = new DeliveryActionService(new InMemoryActionRepository(), client, () => fixedNow);
     const payload = { date: "2026-12-22", slot: "morning" as const };
 
     const first = await service.execute("DLV123", "REATEMPT", payload);
