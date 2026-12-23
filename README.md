@@ -1,43 +1,95 @@
 # Dellivery NDR Rescue
 
-An AI-assisted, WhatsApp-style recovery flow for failed Dellivery deliveries (NDRs). It will help customers choose a valid re-attempt, correct an address, switch COD to prepaid, or confirm RTO—then safely write the result to the TMS.
+An AI-assisted, WhatsApp-style recovery flow for failed Dellivery deliveries (NDRs). It helps customers choose a valid re-attempt, correct an address, switch COD to prepaid, or confirm RTO — then safely writes the outcome to the TMS with durable idempotency and ambiguous-write recovery.
 
 ## Current status
 
-Day 1 discovery and architecture are complete. Application implementation has not started yet.
+Core backend, evaluator endpoints, multilingual conversation pipeline (deterministic guards + Groq extraction/composition), customer web chat (`/chat/:id`), ops console (`/ops`), NDR webhook/poll reconciliation, single-reminder worker, and ambiguous-write recovery worker are implemented. See [Day 6 hardening](docs/day-6-hardening.md) for the live TMS sandbox verification, latest fixes, and honest remaining production/deployment gaps.
 
-## The problem
+- **Local pilot eval (`npm run eval:pilot`):**
+  - Deterministic single-turn parser baseline: `289/300 (96.3%)`
+  - Full multi-turn `ConversationOrchestrator` replay: **`300/300 (100.0%)`**
+- **Unit tests (`npm test`):** `13/13` test files, `43/43` tests passing (`npm run typecheck` covers `src/`, `tests/`, and `scripts/`).
+- **Verified live TMS sandbox host:** `https://d2fx6o52qv8n2b.cloudfront.net` (HTTP 200; `d1koyi9gmfyw6w.cloudfront.net` failed DNS resolution on 2026-12-23).
+- **Target submission date:** 26 Dec 2026, 11:59 PM IST (see [decision log](docs/decision-log.md)).
 
-Around 18% of cash-on-delivery deliveries fail on the first attempt. Dellivery's NDR desk currently calls customers manually, which is slow and can result in avoidable return-to-origin (RTO) shipments.
+## What the system provides
 
-The system will provide:
-
-- A multilingual customer chat experience for English, Hinglish, Hindi and Tamil.
-- Safe TMS write-backs for re-attempts, address updates, prepaid conversion, RTO and opt-out.
-- An operations console for conversations, timelines, human takeover and metrics.
-- Deterministic safety controls for PII, STOP, abusive content, pincode validation and no refund/discount promises.
+- **Multilingual customer chat** (`/chat/:id`) for English, Hinglish, Hindi, and Tamil.
+- **Evaluator API contract:**
+  - `POST /api/eval/conversations` — accepts `{ awb, tms_api_key }`, returns `{ conversation_id, messages }`.
+  - `POST /api/eval/conversations/:id/messages` — accepts `{ text }`, completes any confirmed TMS write before returning `{ messages }`.
+- **Safe TMS write-backs** for re-attempt, address update, prepaid switch, RTO, and `STOP` opt-out, using persisted canonical payloads, SHA-256 idempotency keys, a shared per-key rate limiter with reserved capacity for interactive writes, and live-verified shipment timeline reconciliation.
+- **Operations console** (`/ops`) with case list/filters (status, owner, reason), conversation messages, TMS action ledger view, shipment timeline, human takeover, and derived metrics (inbox, contacted, resolved, rescued, rescued %, RTO, opt-outs, human handoffs, median resolve time, estimated cost per rescue).
+- **Deterministic safety controls** for `STOP`, abuse, prohibited promises (refund/discount/free delivery — including post-generation filtering of LLM replies), pincode serviceability, IST date/slot rules (today through +3 days, no Sundays), and PII/address redaction before LLM calls and in request logs.
+- **Background workers** (non-overlapping, in-process):
+  - **Reminder worker** (every 60s): sends at most one reminder at 24h on unanswered conversations, then moves them to `HUMAN_QUEUE`.
+  - **Ambiguous-write recovery worker** (every 60s): reconciles `UNKNOWN` actions against the verified live TMS shipment shape with per-action error isolation.
+  - **NDR poll reconciliation** (immediate startup run + every `NDR_POLL_INTERVAL_MS`, when `TMS_SYNC_API_KEY` is set) plus optional webhook auto-registration when `PUBLIC_BASE_URL` is configured.
 
 ## Project documents
 
-- [Discovery note](docs/discovery.md) — users, scope, metrics and risks.
-- [Day 1 analysis and plan](docs/day-1-analysis.md) — dataset findings, TMS contract, design and acceptance gates.
-- [Day 2 implementation](docs/day-2-implementation.md) — TMS reliability choices, action ledger and verification.
-- [Day 3 implementation](docs/day-3-implementation.md) — conversation-state, evaluator API and safety decisions.
-- [Day 4 implementation](docs/day-4-implementation.md) — local evaluation, customer chat, and reminder decisions.
-- [Architecture](ARCHITECTURE.md) — intended components and safe-write lifecycle.
+- [Discovery note](docs/discovery.md) — users, scope, metrics, and risks.
+- [Day 1 analysis and plan](docs/day-1-analysis.md) — dataset findings, TMS contract, design, and acceptance gates.
+- [Day 2 implementation](docs/day-2-implementation.md) — TMS reliability choices, action ledger, and verification.
+- [Day 3 implementation](docs/day-3-implementation.md) — conversation state, evaluator API, and safety decisions.
+- [Day 4 implementation](docs/day-4-implementation.md) — local evaluation, customer chat, reminders, and NDR ingestion.
+- [Day 5 implementation](docs/day-5-implementation.md) — structured LLM extraction, context pipeline, and ops console.
+- [Day 6 hardening](docs/day-6-hardening.md) — live TMS sandbox schema verification, shared priority limiter, recovery worker, chat fixes, `/ops` hardening, and remaining production gaps.
+- [Architecture](ARCHITECTURE.md) — components, safe-write lifecycle, and operational constraints.
 - [Decision log](docs/decision-log.md) — decisions and reasons.
 
 ## Primary engineering principle
 
-TMS mutations must remain correct when a successful TMS write loses its response. The backend will persist an idempotency key before each write, reuse it for every retry, and reconcile ambiguous outcomes from the shipment timeline before attempting further work.
+TMS mutations must remain correct when a successful TMS write loses its response. The backend persists an idempotency key before each write, reuses it for every retry, and reconciles ambiguous (`UNKNOWN`) outcomes against verified shipment timeline events (`event`, `at`, `detail`) and shipment state fields before resubmitting with the exact same key.
 
-## Delivery order
+## Environment variables
 
-1. Reliable TMS client and durable action ledger.
-2. Deterministic conversation state machine and evaluator endpoints.
-3. Customer chat, ingestion, reminders and evaluation harness.
-4. Ops console, metrics, deployment and release hardening.
+Copy `.env.example` to `.env` and configure:
 
-## Local startup
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection URL (Compose overrides to `db:5432`). |
+| `TMS_BASE_URL` | Live sandbox: `https://d2fx6o52qv8n2b.cloudfront.net`. |
+| `ACTION_ENCRYPTION_KEY` | Base64-encoded 32-byte key for AES-256-GCM encryption of per-conversation TMS keys. |
+| `LLM_PROVIDER` | `disabled` (default) or `groq`. |
+| `GROQ_API_KEY` / `GROQ_MODEL` | Optional Groq credentials and model (`qwen/qwen3.8-27b`). |
+| `TMS_SYNC_API_KEY` | Optional tenant key enabling NDR poll reconciliation (immediate startup + periodic). |
+| `TMS_WEBHOOK_SECRET` | Secret verified on `x-tms-webhook-secret` (required in production; webhooks return `503` if unset). |
+| `OPS_AUTH_TOKEN` | Secret protecting `/ops` and `/api/ops/*` via Bearer or HTTP Basic auth (required in production; returns `503` if unset). |
+| `PUBLIC_BASE_URL` | Optional public HTTPS base URL; with `TMS_SYNC_API_KEY`, registers `/api/tms/webhooks/ndr-created` on startup. |
+| `NDR_POLL_INTERVAL_MS` | Polling interval in ms (default `120000`, min `60000`). |
+| `AUTOMATION_CASE_COST_INR` | Configurable per-case cost assumption for estimated cost/rescue (default `1.5`). |
 
-The preferred local startup command is `docker compose up --build`. It runs the API and PostgreSQL on a private Docker network, so the application does not depend on a host PostgreSQL port being free or correctly routed. Copy `.env.example` to `.env`, replace `ACTION_ENCRYPTION_KEY` with a generated 32-byte base64 key, then open `http://localhost:3000/health`.
+## Local startup & commands
+
+Preferred local startup:
+
+```bash
+cp .env.example .env
+# replace ACTION_ENCRYPTION_KEY with a generated 32-byte base64 key
+docker compose up --build
+```
+
+The container automatically runs `npm run db:migrate && npm start`. Open:
+
+- Health (liveness): `http://localhost:3000/health`
+- Readiness (DB check): `http://localhost:3000/ready`
+- Ops console: `http://localhost:3000/ops`
+- Customer chat: `http://localhost:3000/chat/<conversation_id>`
+
+Useful scripts:
+
+```bash
+npm run typecheck    # Typecheck src/, tests/, and scripts/
+npm run build        # Compile TypeScript (src/) to dist/
+npm test             # Run Vitest unit test suite
+npm run eval:pilot   # Replay local 300-case pilot pack (requires data/pilot-pack/)
+npm run db:migrate   # Apply Drizzle PostgreSQL migrations
+```
+
+## Deployment notes
+
+- Run a **single API replica** while reminder/recovery/poll timers and the per-key rate limiter are in-process.
+- Ensure migrations `drizzle/0005_loving_exiles.sql` and `drizzle/0006_easy_boomerang.sql` are committed and applied on deployment.
+- Keep `data/pilot-pack/` and `.env` out of Git (both are ignored).

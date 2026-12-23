@@ -45,6 +45,14 @@ Nexus browser/desktop automation, tool registry, shell execution, WhatsApp devic
 - Tests for redaction and disabled-provider behavior.
 - Deterministic multi-turn date/slot collection. Common messages such as `25 Dec`, `tommorow`, weekday names, `morning` and `evening` no longer require the model to infer state from an earlier turn.
 
+## Production conversation pipeline update
+
+The first outbound message is intentionally deterministic and grounded in trusted TMS fields: brand, first non-sensitive item name, delivery-attempt date, and NDR reason. It does not expose customer name, phone or address.
+
+For every subsequent non-safety message, the pipeline is now: persist inbound message → deterministic STOP/abuse/promise checks → PII gate → AI understanding (language, intent, fields) → backend policy/state transition → AI response composition using only approved facts/options → persist response. The LLM never receives a TMS key, stored address, phone, full shipment object, or permission to write back.
+
+The first supported explanation route is `explain_issue`: a question such as `hii kya hua mujhe hindi m smjhaye` is classified as an explanation request and receives an AI-composed Hinglish reply grounded in the saved NDR reason and trusted brand/product facts.
+
 ## Live provider verification
 
 The existing Nexus model setting (`llama-3.3-70b-versatile`) was unavailable to the configured Groq key. The provider model list was checked without printing credentials; `qwen/qwen3.8-27b` was available and selected. A non-PII live extraction of `25 Dec` returned `reattempt`, `2026-12-25`, no slot, and 0.95 confidence. This validates the partial-input use case while code still requests the missing slot and validates the result before confirmation.
@@ -72,6 +80,12 @@ The existing Nexus model setting (`llama-3.3-70b-versatile`) was unavailable to 
 **Decision:** Derive contacted, resolved, rescued, RTO, human-owned and median-resolution-time metrics from conversations and action records rather than maintaining mutable counters.
 
 **Why:** Derived metrics are auditable and do not drift during retry/recovery. A successful re-attempt, address update or prepaid action counts as rescued; RTO does not.
+
+### Treat cost per rescue as a configurable estimate
+
+**Decision:** Calculate estimated cost per rescued shipment as `contacted × configured automation-case cost ÷ rescued`, displayed only as an estimate.
+
+**Why:** The pilot does not receive actual WhatsApp, LLM-invoice, or staff-cost feeds. Pretending to report an exact cost would be misleading; the configuration allows Finance to replace the ₹1.50 pilot assumption with measured cost later.
 
 ### Add API log redaction for customer text
 
