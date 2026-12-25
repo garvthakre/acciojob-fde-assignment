@@ -72,6 +72,8 @@ export class ConversationOrchestrator {
       response = messageFor(conversation.language, "close");
     } else if (asksForPromise(text)) {
       response = messageFor(conversation.language, "noPromise");
+    } else if (isProductQuestion(text)) {
+      response = productQuestionAnswer(conversation.productName, conversation.brand, conversation.language);
     } else if (isAttemptTimeQuestion(text)) {
       response = attemptTimeAnswer(conversation.attemptedAt, conversation.language);
     } else if (isGreeting(text)) {
@@ -427,6 +429,24 @@ function shipmentQuestionUnavailable(language: ConversationLanguage): string {
 
 function isAttemptTimeQuestion(text: string): boolean {
   return /\b(?:what\s+time|at\s+what\s+time|kitne\s+baje|kis\s+(?:samay|waqt))\b|कितने\s+बजे|किस\s+समय|किस\s+वक्त|எத்தனை\s+மணிக்கு/iu.test(text);
+}
+
+function isProductQuestion(text: string): boolean {
+  return /\b(?:delivery|order|parcel)\s*(?:mein|me|m)?\s*(?:kya|kaunsa|kaunsi)\b|\b(?:what|which)\s+(?:item|product|order)\b|\bwhat\s+(?:was|is)\s+(?:in|for)\s+(?:the\s+)?(?:delivery|order|parcel)\b|डिलीवरी\s+में\s+क्या|ऑर्डर\s+में\s+क्या|என்ன\s+பொருள்/iu.test(text);
+}
+
+function productQuestionAnswer(productName: string | null, brand: string, language: ConversationLanguage): string {
+  if (!productName) {
+    if (language === "hi") return "मुझे उपलब्ध रिकॉर्ड में ऑर्डर के सामान का नाम नहीं मिला, इसलिए मैं अनुमान नहीं लगाऊँगा।";
+    if (language === "ta") return "கிடைக்கும் பதிவில் ஆர்டர் பொருளின் பெயர் இல்லை; அதனால் நான் ஊகிக்க மாட்டேன்.";
+    if (language === "hinglish") return "Available record mein order ke item ka naam nahi hai, isliye main andaza nahi lagaunga.";
+    return "The available record doesn't include the item name, so I won't guess.";
+  }
+  const brandedProduct = brand && brand !== "your brand" ? `${brand} ${productName}` : productName;
+  if (language === "hi") return `आपके ऑर्डर में ${brandedProduct} है। डिलीवरी अभी पूरी नहीं हुई है।`;
+  if (language === "ta") return `உங்கள் ஆர்டரில் ${brandedProduct} உள்ளது. டெலிவரி இன்னும் முடிக்கப்படவில்லை.`;
+  if (language === "hinglish") return `Aapke order mein ${brandedProduct} hai. Delivery abhi complete nahi hui hai.`;
+  return `Your order is for ${brandedProduct}. The delivery has not been completed yet.`;
 }
 
 function attemptTimeAnswer(attemptedAt: Date | null, language: ConversationLanguage): string {
