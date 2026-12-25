@@ -72,6 +72,8 @@ export class ConversationOrchestrator {
       response = messageFor(conversation.language, "close");
     } else if (asksForPromise(text)) {
       response = messageFor(conversation.language, "noPromise");
+    } else if (isAttemptTimeQuestion(text)) {
+      response = attemptTimeAnswer(conversation.attemptedAt, conversation.language);
     } else if (isGreeting(text)) {
       response = await this.compose(
         conversation,
@@ -174,7 +176,10 @@ export class ConversationOrchestrator {
           recentMessages
         });
         if (extracted) conversation.language = extracted.language;
-        if (extracted?.intent === "shipment_question") {
+        const looksLikeShipmentQuestion = isSpecificShipmentFactQuestion(text);
+        const isShipmentQuestion = extracted?.intent === "shipment_question" ||
+          (looksLikeShipmentQuestion && (extracted?.intent === "unknown" || extracted?.intent === "ask_options" || extracted === null));
+        if (isShipmentQuestion) {
           let shipment: Shipment;
           try {
             shipment = await this.pincodeChecker.getShipment(conversation.awb);
@@ -416,6 +421,42 @@ function isSafeTmsValue(value: unknown): value is string {
 function shipmentQuestionUnavailable(language: ConversationLanguage): string {
   if (language === "hi") return "मुझे उपलब्ध शिपमेंट रिकॉर्ड में इस सवाल का जवाब देने वाली जानकारी नहीं मिली। मैं अनुमान नहीं लगाऊँगा।";
   if (language === "ta") return "கிடைக்கும் ஷிப்மென்ட் பதிவில் இதற்கான தகவல் இல்லை. நான் ஊகித்துச் சொல்ல மாட்டேன்.";
-  if (language === "hinglish") return "Mujhe shipment record mein is sawal ka jawab dene wali detail nahi mili. Main andaza laga kar nahi bataunga.";
-  return "I couldn't find that detail in the available shipment record, so I won't guess.";
+  if (language === "hinglish") return "Main available shipment details se is baat ki pushti nahi kar paaya, isliye andaza nahi lagaunga.";
+  return "I couldn't verify that detail from the available shipment data, so I won't guess.";
+}
+
+function isAttemptTimeQuestion(text: string): boolean {
+  return /\b(?:what\s+time|at\s+what\s+time|kitne\s+baje|kis\s+(?:samay|waqt))\b|कितने\s+बजे|किस\s+समय|किस\s+वक्त|எத்தனை\s+மணிக்கு/iu.test(text);
+}
+
+function attemptTimeAnswer(attemptedAt: Date | null, language: ConversationLanguage): string {
+  if (!attemptedAt || !Number.isFinite(attemptedAt.getTime())) {
+    if (language === "hi") return "TMS रिकॉर्ड में डिलीवरी प्रयास का सही समय उपलब्ध नहीं है, इसलिए मैं अनुमान नहीं लगाऊँगा।";
+    if (language === "ta") return "TMS பதிவில் டெலிவரி முயற்சியின் சரியான நேரம் இல்லை; அதனால் நான் ஊகித்துச் சொல்ல மாட்டேன்.";
+    if (language === "hinglish") return "TMS record mein delivery attempt ka exact time available nahi hai, isliye main andaza nahi lagaunga.";
+    return "The TMS record doesn't include the exact delivery-attempt time, so I won't guess.";
+  }
+  const date = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  }).format(attemptedAt);
+  const time = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).format(attemptedAt).toUpperCase();
+  if (language === "hi") return `TMS रिकॉर्ड के अनुसार, डिलीवरी का प्रयास ${date} को ${time} IST पर दर्ज है।`;
+  if (language === "ta") return `TMS பதிவின்படி, டெலிவரி முயற்சி ${date} அன்று ${time} IST-க்கு பதிவாகியுள்ளது.`;
+  if (language === "hinglish") return `TMS record ke mutabik, delivery attempt ${date} ko ${time} IST par hua tha.`;
+  return `The delivery attempt is recorded in TMS as ${date} at ${time} IST.`;
+}
+
+function isSpecificShipmentFactQuestion(text: string): boolean {
+  const asksQuestion = /(?:\b(?:what|when|where|why|which|who|how|kya|kab|kahan|kyun|kyu|kaunsa|kitna|kitni|kitne|என்ன|எப்போது|எங்கே|ஏன்)\b|क्या|कब|कहाँ|क्यों|कितना|कितनी|कितने|कौन)/iu.test(text);
+  const asksForShipmentFact = /(?:\b(?:status|tracking|payment|item|product|parcel|shipment|order|delivery|courier|attempt|came|arrived|happened)\b|டெலிவரி|கூரியர்|ऑर्डर|डिलीवरी)/iu.test(text);
+  const asksForOptions = /\b(?:options?|reschedule|address|prepaid|return|slot)\b|पता बदल|रीशेड्यूल|முகவரி|திரும்ப/iu.test(text);
+  return asksQuestion && asksForShipmentFact && !asksForOptions;
 }
