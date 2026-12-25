@@ -155,10 +155,12 @@ describe("conversation orchestrator", () => {
     });
 
     const replies = await orchestrator.receive(started.conversation.id, "woh kitne baje aaya tha delivery krne");
+    const shortFollowup = await orchestrator.receive(started.conversation.id, "kitne baje aaya");
 
     expect(replies[0]?.text).toContain("20 Dec 2026");
     expect(replies[0]?.text).toContain("3:00 PM IST");
     expect(replies[0]?.text).not.toMatch(/reschedule|address update/i);
+    expect(shortFollowup[0]?.text).toContain("3:00 PM IST");
   });
 
   it("routes new shipment questions through an allowlisted TMS snapshot and grounded LLM answer", async () => {
@@ -201,6 +203,46 @@ describe("conversation orchestrator", () => {
     expect(receivedFacts).toContainEqual({ id: "shipment.status", label: "Current shipment status", value: "IN_TRANSIT" });
     expect(receivedFacts.some((fact) => fact.value.includes("9876543210"))).toBe(false);
     expect(receivedFacts.some((fact) => fact.value.includes("private courier phone"))).toBe(false);
+  });
+
+  it("uses the shipment-question route when the classifier calls a factual question an options request", async () => {
+    let shipmentRead = false;
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async () => {
+        shipmentRead = true;
+        return new Response(JSON.stringify({ awb: "DLV126" }), { status: 200 });
+      }
+    });
+    const extractor: IntentExtractor = {
+      extract: async () => ({ intent: "ask_options", language: "hinglish", date: null, slot: null, confidence: 0.9 }),
+      answerQuestion: async (input) => {
+        const product = input.facts.find((fact) => fact.id === "shipment.product");
+        return product
+          ? { answerable: true, text: "Delivery mein aapka Kurta tha.", factIds: [product.id] }
+          : { answerable: false, text: "", factIds: [] };
+      }
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(),
+      new DeliveryActionService(new InMemoryActionRepository(), client),
+      client,
+      extractor
+    );
+    const started = await orchestrator.start({
+      awb: "DLV126",
+      brand: "Wakefit",
+      productName: "Kurta",
+      reason: "CUSTOMER_NOT_REACHABLE",
+      encryptedTmsKey: "sealed",
+      language: "hinglish"
+    });
+
+    const replies = await orchestrator.receive(started.conversation.id, "delivery m kya aaya tha");
+
+    expect(shipmentRead).toBe(true);
+    expect(replies[0]?.text).toBe("Delivery mein aapka Kurta tha.");
   });
 
   it("does not present a shipment answer when the model cites unknown facts", async () => {
@@ -252,7 +294,7 @@ describe("conversation orchestrator", () => {
 
     const replies = await orchestrator.receive(started.conversation.id, "woh kitne baje aaya tha delivery krne");
 
-    expect(replies[0]?.text).toMatch(/andaza laga kar nahi bataunga/i);
+    expect(replies[0]?.text).toMatch(/andaza nahi lagaunga/i);
     expect(replies[0]?.text).not.toMatch(/\d{1,2}:\d{2}/);
   });
 
