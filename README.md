@@ -16,6 +16,7 @@ Core backend, evaluator endpoints, multilingual conversation pipeline (determini
 ## What the system provides
 
 - **Multilingual customer chat** (`/chat/:id`) for English, Hinglish, Hindi, and Tamil.
+- **Grounded shipment Q&A:** when Groq is enabled, shipment-specific questions are classified by the LLM, answered using a server-fetched allowlisted TMS snapshot, and composed only from supplied facts. Unsupported or absent facts are disclosed rather than guessed; sensitive timeline details and customer fields are excluded from LLM context.
 - **Evaluator API contract:**
   - `POST /api/eval/conversations` — accepts `{ awb, tms_api_key }`, returns `{ conversation_id, messages }`.
   - `POST /api/eval/conversations/:id/messages` — accepts `{ text }`, completes any confirmed TMS write before returning `{ messages }`.
