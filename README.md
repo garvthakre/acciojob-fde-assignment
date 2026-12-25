@@ -16,7 +16,7 @@ Core backend, evaluator endpoints, multilingual conversation pipeline (determini
 ## What the system provides
 
 - **Multilingual customer chat** (`/chat/:id`) for English, Hinglish, Hindi, and Tamil.
-- **Grounded shipment Q&A:** general shipment-specific questions are classified by the LLM, answered using a server-fetched allowlisted TMS snapshot, and composed only from supplied facts. Explicit delivery-attempt-time questions use the recorded NDR timestamp with server-side IST formatting. Unsupported or absent facts are disclosed rather than guessed; sensitive timeline details and customer fields are excluded from LLM context.
+- **Grounded shipment Q&A:** general shipment-specific questions are classified by the LLM, answered using a server-fetched allowlisted TMS snapshot, and composed only from supplied facts. Questions about the ordered product and explicit delivery-attempt-time questions use saved NDR facts directly. Attempt times are formatted in IST by the server. Unsupported or absent facts are disclosed rather than guessed; sensitive timeline details and customer fields are excluded from LLM context.
 - **Evaluator API contract:**
   - `POST /api/eval/conversations` — accepts `{ awb, tms_api_key }`, returns `{ conversation_id, messages }`.
   - `POST /api/eval/conversations/:id/messages` — accepts `{ text }`, completes any confirmed TMS write before returning `{ messages }`.
