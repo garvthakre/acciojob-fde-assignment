@@ -56,6 +56,12 @@
 
 **Why:** Without conversation context, follow-up replies like `"anytime"` lost the already-selected date and caused repetitive generic apologies. Post-generation filtering ensures LLM phrasing can never violate the no-discount/no-refund rule.
 
+## 2026-12-25 — Ground shipment Q&A in an allowlisted TMS read
+
+**Decision:** Route shipment questions through an LLM classifier, fetch the shipment server-side by the conversation AWB, project a small allowlist of non-sensitive facts, and require the answer model to cite supplied fact IDs. Reject unsupported facts and queue support if the TMS lookup fails.
+
+**Why:** Natural-language understanding should generalize across question phrasing, while shipment facts must come from the TMS rather than model memory. The model receives neither the TMS credential nor arbitrary shipment fields and has no write capability on this path.
+
 ## 2026-12-23 — Move unanswered conversations to `HUMAN_QUEUE` after one reminder
 
 **Decision:** Immediately after `ReminderWorker` sends the single 24h reminder, transition the conversation state to `HUMAN_QUEUE`.
