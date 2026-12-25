@@ -205,13 +205,51 @@ describe("conversation orchestrator", () => {
     expect(receivedFacts.some((fact) => fact.value.includes("private courier phone"))).toBe(false);
   });
 
-  it("answers product questions from saved context without relying on the LLM", async () => {
+  it("answers product questions from allowlisted shipment product details", async () => {
     let extractorCalled = false;
-    const client = new TmsClient({ baseUrl: "https://sandbox.example.test", apiKey: "tenant-key" });
+    let receivedFacts: Array<{ id: string; label: string; value: string }> = [];
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async () => new Response(JSON.stringify({
+        awb: "DLV126",
+        items: [{
+          name: "Kurta",
+          brand: "Wakefit",
+          description: "Cotton kurta",
+          sku: "WK-KURTA-01",
+          variant: { size: "M", color: "Blue" },
+          quantity: 1,
+          unit_price: 1299,
+          currency: "INR",
+          customer_phone: "9876543210",
+          shipping_address: "private address",
+          payment_token: "private-token",
+          internal_notes: "not product information"
+        }]
+      }), { status: 200 })
+    });
     const extractor: IntentExtractor = {
       extract: async () => {
         extractorCalled = true;
         return null;
+      },
+      answerQuestion: async (input) => {
+        receivedFacts = input.facts;
+        const askedForSize = input.question.toLowerCase().includes("size");
+        const fact = input.facts.find((item) => item.id === `shipment.product.0.${askedForSize ? "size" : "description"}`);
+        if (!fact) return { answerable: false, text: "", factIds: [] };
+        const factIds = [fact.id];
+        if (!askedForSize) {
+          const name = input.facts.find((item) => item.id === "shipment.product.0.name");
+          if (!name) return { answerable: false, text: "", factIds: [] };
+          factIds.push(name.id);
+        }
+        return {
+          answerable: true,
+          text: askedForSize ? "Size M hai." : "Aapke order mein Wakefit Kurta hai; ye cotton ka hai.",
+          factIds
+        };
       }
     };
     const orchestrator = new ConversationOrchestrator(
@@ -232,8 +270,19 @@ describe("conversation orchestrator", () => {
     const replies = await orchestrator.receive(started.conversation.id, "delivery m kya aaya tha");
 
     expect(replies[0]?.text).toContain("Wakefit Kurta");
-    expect(replies[0]?.text).toMatch(/delivery abhi complete nahi hui/i);
+    expect(replies[0]?.text).toMatch(/cotton/i);
     expect(extractorCalled).toBe(false);
+    expect(receivedFacts).toContainEqual({ id: "shipment.product.0.description", label: "Product description", value: "Cotton kurta" });
+    expect(receivedFacts).toContainEqual({ id: "shipment.product.0.sku", label: "SKU or product code", value: "WK-KURTA-01" });
+    expect(receivedFacts).toContainEqual({ id: "shipment.product.0.variant", label: "Product variant", value: "M, Blue" });
+    expect(receivedFacts).toContainEqual({ id: "shipment.product.0.size", label: "Product size", value: "M" });
+    expect(receivedFacts).toContainEqual({ id: "shipment.product.0.quantity", label: "Quantity", value: "1" });
+    expect(receivedFacts).toContainEqual({ id: "shipment.product.0.unit_price", label: "Unit price", value: "1299" });
+    expect(receivedFacts.some((fact) => /9876543210|private address|private-token|not product information/.test(fact.value))).toBe(false);
+
+    const sizeReply = await orchestrator.receive(started.conversation.id, "what size is the item?");
+    expect(sizeReply[0]?.text).toBe("Size M hai.");
+    expect(extractorCalled).toBe(true);
   });
 
   it("uses the shipment-question route when the classifier calls a factual question an options request", async () => {
