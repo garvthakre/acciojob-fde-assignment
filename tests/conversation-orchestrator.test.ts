@@ -125,6 +125,137 @@ describe("conversation orchestrator", () => {
     expect(replies[0]?.text).toMatch(/Courier aapse/);
   });
 
+  it("answers delivery-attempt time questions from the stored TMS timestamp", async () => {
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async () => new Response(JSON.stringify({ awb: "DLV123" }), { status: 200 })
+    });
+    const extractor: IntentExtractor = {
+      extract: async () => ({ intent: "shipment_question", language: "hinglish", date: null, slot: null, confidence: 0.96 }),
+      answerQuestion: async (input) => {
+        const attemptFact = input.facts.find((fact) => fact.id === "ndr.attempted_at");
+        return attemptFact
+          ? { answerable: true, text: "TMS record ke mutabik, delivery attempt 20 Dec 2026 ko 3:00 PM IST par hua tha.", factIds: [attemptFact.id] }
+          : { answerable: false, text: "", factIds: [] };
+      }
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(),
+      new DeliveryActionService(new InMemoryActionRepository(), client),
+      client,
+      extractor
+    );
+    const started = await orchestrator.start({
+      awb: "DLV123",
+      reason: "CUSTOMER_NOT_REACHABLE",
+      encryptedTmsKey: "sealed",
+      language: "hinglish",
+      attemptedAt: new Date("2026-12-20T09:30:00.000Z")
+    });
+
+    const replies = await orchestrator.receive(started.conversation.id, "woh kitne baje aaya tha delivery krne");
+
+    expect(replies[0]?.text).toContain("20 Dec 2026");
+    expect(replies[0]?.text).toContain("3:00 PM IST");
+    expect(replies[0]?.text).not.toMatch(/reschedule|address update/i);
+  });
+
+  it("routes new shipment questions through an allowlisted TMS snapshot and grounded LLM answer", async () => {
+    let receivedFacts: Array<{ id: string; label: string; value: string }> = [];
+    let requestedUrl = "";
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async (input) => {
+        requestedUrl = String(input);
+        return new Response(JSON.stringify({
+          awb: "DLV124",
+          status: "IN_TRANSIT",
+          payment_mode: "COD",
+          next_attempt: { date: "2026-12-26", slot: "afternoon" },
+          timeline: [{ at: "2026-12-24T10:15:00.000Z", event: "OUT_FOR_DELIVERY", detail: "private courier phone 9876543210" }],
+          customer_phone: "9876543210"
+        }), { status: 200 });
+      }
+    });
+    const extractor: IntentExtractor = {
+      extract: async () => ({ intent: "shipment_question", language: "en", date: null, slot: null, confidence: 0.96 }),
+      answerQuestion: async (input) => {
+        receivedFacts = input.facts;
+        return { answerable: true, text: "The shipment is currently in transit.", factIds: ["shipment.status"] };
+      }
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(),
+      new DeliveryActionService(new InMemoryActionRepository(), client),
+      client,
+      extractor
+    );
+    const started = await orchestrator.start({ awb: "DLV124", reason: "CUSTOMER_NOT_REACHABLE", encryptedTmsKey: "sealed" });
+
+    const replies = await orchestrator.receive(started.conversation.id, "what is happening with my shipment?");
+
+    expect(requestedUrl).toContain("/v1/shipments/DLV124");
+    expect(replies[0]?.text).toBe("The shipment is currently in transit.");
+    expect(receivedFacts).toContainEqual({ id: "shipment.status", label: "Current shipment status", value: "IN_TRANSIT" });
+    expect(receivedFacts.some((fact) => fact.value.includes("9876543210"))).toBe(false);
+    expect(receivedFacts.some((fact) => fact.value.includes("private courier phone"))).toBe(false);
+  });
+
+  it("does not present a shipment answer when the model cites unknown facts", async () => {
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async () => new Response(JSON.stringify({ awb: "DLV125", status: "IN_TRANSIT" }), { status: 200 })
+    });
+    const extractor: IntentExtractor = {
+      extract: async () => ({ intent: "shipment_question", language: "en", date: null, slot: null, confidence: 0.96 }),
+      answerQuestion: async () => ({ answerable: true, text: "It will arrive tomorrow.", factIds: ["shipment.delivery_promise"] })
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(),
+      new DeliveryActionService(new InMemoryActionRepository(), client),
+      client,
+      extractor
+    );
+    const started = await orchestrator.start({ awb: "DLV125", reason: "CUSTOMER_NOT_REACHABLE", encryptedTmsKey: "sealed" });
+
+    const replies = await orchestrator.receive(started.conversation.id, "when will it arrive?");
+
+    expect(replies[0]?.text).toMatch(/won't guess/i);
+    expect(replies[0]?.text).not.toMatch(/tomorrow/i);
+  });
+
+  it("does not invent a delivery-attempt time when TMS has no timestamp", async () => {
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async () => new Response(JSON.stringify({ awb: "DLV123" }), { status: 200 })
+    });
+    const extractor: IntentExtractor = {
+      extract: async () => ({ intent: "shipment_question", language: "hinglish", date: null, slot: null, confidence: 0.96 }),
+      answerQuestion: async () => ({ answerable: false, text: "", factIds: [] })
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(),
+      new DeliveryActionService(new InMemoryActionRepository(), client),
+      client,
+      extractor
+    );
+    const started = await orchestrator.start({
+      awb: "DLV123",
+      reason: "CUSTOMER_NOT_REACHABLE",
+      encryptedTmsKey: "sealed",
+      language: "hinglish"
+    });
+
+    const replies = await orchestrator.receive(started.conversation.id, "woh kitne baje aaya tha delivery krne");
+
+    expect(replies[0]?.text).toMatch(/andaza laga kar nahi bataunga/i);
+    expect(replies[0]?.text).not.toMatch(/\d{1,2}:\d{2}/);
+  });
+
   it("keeps the selected date on 'anytime', completes with a slot, and passes conversation context to AI", async () => {
     const now = new Date("2026-12-23T09:00:00.000Z");
     const writes: Array<{ url: string; key: string | null }> = [];
