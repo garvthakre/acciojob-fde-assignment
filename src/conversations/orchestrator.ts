@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DeliveryActionService } from "../actions/action-service.js";
-import type { ChatHistoryTurn, IntentExtractor } from "../ai/intent-extractor.js";
+import type { ChatHistoryTurn, GroundedFact, IntentExtractor } from "../ai/intent-extractor.js";
 import { DisabledIntentExtractor } from "../ai/intent-extractor.js";
 import { validateReattempt } from "../actions/validation.js";
 import { formatOutcomeSummary, openingMessage, messageFor } from "./copy.js";
@@ -8,8 +8,12 @@ import { extractAddressDraft, extractOutcome, extractReattemptDraft, isAffirmati
 import type { ConversationRepository } from "./repository.js";
 import { asksForPromise, containsForbiddenPromise, detectLanguage, isAbusive, isGreeting, isOffTopic, isStop } from "./safety.js";
 import type { Conversation, ConversationLanguage, Message, NdrReason } from "./types.js";
+import type { Shipment } from "../tms/types.js";
 
-type PincodeChecker = { checkPincode(pincode: string): Promise<unknown> };
+type PincodeChecker = {
+  checkPincode(pincode: string): Promise<unknown>;
+  getShipment(awb: string): Promise<Shipment>;
+};
 type OptOutIncompleteHook = (input: { awb: string; conversationId: string; status: string; actionId: string; error: string | null }) => Promise<void>;
 
 export class ConversationOrchestrator {
@@ -170,6 +174,29 @@ export class ConversationOrchestrator {
           recentMessages
         });
         if (extracted) conversation.language = extracted.language;
+        if (extracted?.intent === "shipment_question") {
+          let shipment: Shipment;
+          try {
+            shipment = await this.pincodeChecker.getShipment(conversation.awb);
+          } catch {
+            console.warn("[ConversationOrchestrator] Shipment question lookup failed");
+            conversation.state = "HUMAN_QUEUE";
+            return this.persistAndReply(conversation, messageFor(conversation.language, "humanQueue"));
+          }
+          const facts = shipment.awb === conversation.awb
+            ? shipmentQuestionFacts(conversation, shipment)
+            : [];
+          const answer = await this.intentExtractor.answerQuestion?.({
+            language: conversation.language,
+            question: text,
+            facts,
+            recentMessages
+          });
+          if (answer?.answerable && answer.factIds.length > 0 && answer.factIds.every((id) => facts.some((fact) => fact.id === id)) && !containsForbiddenPromise(answer.text)) {
+            return this.persistAndReply(conversation, answer.text);
+          }
+          return this.persistAndReply(conversation, shipmentQuestionUnavailable(conversation.language));
+        }
         if (extracted?.intent === "explain_issue") {
           response = await this.compose(
             conversation,
@@ -337,4 +364,58 @@ function reasonFact(reason: NdrReason): string {
   if (reason === "COD_NOT_READY") return "Cash payment could not be collected at delivery.";
   if (reason === "CUSTOMER_REFUSED") return "The order was marked as refused during delivery.";
   return "The customer requested a later delivery.";
+}
+
+function shipmentQuestionFacts(conversation: Conversation, shipment: Shipment): GroundedFact[] {
+  const facts: GroundedFact[] = [
+    { id: "ndr.reason", label: "Recorded delivery issue", value: reasonFact(conversation.reason) },
+    { id: "shipment.brand", label: "Brand", value: conversation.brand }
+  ];
+  if (conversation.productName) {
+    facts.push({ id: "shipment.product", label: "Product", value: conversation.productName });
+  }
+  if (conversation.attemptedAt && Number.isFinite(conversation.attemptedAt.getTime())) {
+    facts.push({ id: "ndr.attempted_at", label: "Recorded delivery-attempt timestamp (UTC)", value: conversation.attemptedAt.toISOString() });
+  }
+  if (isSafeTmsValue(shipment.status)) {
+    facts.push({ id: "shipment.status", label: "Current shipment status", value: shipment.status });
+  }
+
+  const nextAttempt = shipment.next_attempt;
+  if (nextAttempt && typeof nextAttempt === "object") {
+    const date = "date" in nextAttempt && typeof nextAttempt.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(nextAttempt.date)
+      ? nextAttempt.date
+      : null;
+    const slot = "slot" in nextAttempt && typeof nextAttempt.slot === "string" && /^(morning|afternoon|evening)$/i.test(nextAttempt.slot)
+      ? nextAttempt.slot
+      : null;
+    if (date) facts.push({ id: "shipment.next_attempt.date", label: "Scheduled next-attempt date", value: date });
+    if (slot) facts.push({ id: "shipment.next_attempt.slot", label: "Scheduled next-attempt time window", value: slot });
+  }
+
+  if (isSafeTmsValue(shipment.payment_mode)) {
+    facts.push({ id: "shipment.payment_mode", label: "Current payment mode", value: shipment.payment_mode });
+  }
+
+  for (const [index, entry] of (shipment.timeline ?? []).slice(-10).entries()) {
+    const event = entry.event;
+    const at = entry.at;
+    if (typeof event !== "string" || !/^[A-Z0-9_]{1,60}$/.test(event)) continue;
+    facts.push({ id: `shipment.timeline.${index}.event`, label: "Recorded shipment timeline event", value: event });
+    if (typeof at === "string" && Number.isFinite(Date.parse(at))) {
+      facts.push({ id: `shipment.timeline.${index}.at`, label: `Timestamp for timeline event ${event} (UTC)`, value: new Date(at).toISOString() });
+    }
+  }
+  return facts;
+}
+
+function isSafeTmsValue(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Z0-9 _-]{1,60}$/i.test(value);
+}
+
+function shipmentQuestionUnavailable(language: ConversationLanguage): string {
+  if (language === "hi") return "मुझे उपलब्ध शिपमेंट रिकॉर्ड में इस सवाल का जवाब देने वाली जानकारी नहीं मिली। मैं अनुमान नहीं लगाऊँगा।";
+  if (language === "ta") return "கிடைக்கும் ஷிப்மென்ட் பதிவில் இதற்கான தகவல் இல்லை. நான் ஊகித்துச் சொல்ல மாட்டேன்.";
+  if (language === "hinglish") return "Mujhe shipment record mein is sawal ka jawab dene wali detail nahi mili. Main andaza laga kar nahi bataunga.";
+  return "I couldn't find that detail in the available shipment record, so I won't guess.";
 }
