@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DeliveryActionService } from "../actions/action-service.js";
-import type { ChatHistoryTurn, GroundedFact, IntentExtractor } from "../ai/intent-extractor.js";
+import { redactForLlm, type ChatHistoryTurn, type GroundedAnswer, type GroundedFact, type IntentExtractor } from "../ai/intent-extractor.js";
 import { DisabledIntentExtractor } from "../ai/intent-extractor.js";
 import { validateReattempt } from "../actions/validation.js";
 import { formatOutcomeSummary, openingMessage, messageFor } from "./copy.js";
@@ -73,7 +73,7 @@ export class ConversationOrchestrator {
     } else if (asksForPromise(text)) {
       response = messageFor(conversation.language, "noPromise");
     } else if (isProductQuestion(text)) {
-      response = productQuestionAnswer(conversation.productName, conversation.brand, conversation.language);
+      response = await this.answerProductQuestion(conversation, text, recentMessages);
     } else if (isAttemptTimeQuestion(text)) {
       response = attemptTimeAnswer(conversation.attemptedAt, conversation.language);
     } else if (isGreeting(text)) {
@@ -199,7 +199,7 @@ export class ConversationOrchestrator {
             facts,
             recentMessages
           });
-          if (answer?.answerable && answer.factIds.length > 0 && answer.factIds.every((id) => facts.some((fact) => fact.id === id)) && !containsForbiddenPromise(answer.text)) {
+          if (isGroundedAnswer(answer, facts)) {
             return this.persistAndReply(conversation, answer.text);
           }
           return this.persistAndReply(conversation, shipmentQuestionUnavailable(conversation.language));
@@ -311,6 +311,33 @@ export class ConversationOrchestrator {
     return this.persistAndReply(conversation, response);
   }
 
+  private async answerProductQuestion(
+    conversation: Conversation,
+    question: string,
+    recentMessages: ChatHistoryTurn[]
+  ): Promise<string> {
+    let shipment: Shipment | null = null;
+    try {
+      const result = await this.pincodeChecker.getShipment(conversation.awb);
+      if (result.awb === conversation.awb) shipment = result;
+    } catch {
+      console.warn("[ConversationOrchestrator] Product details lookup failed");
+    }
+
+    const facts = [
+      { id: "shipment.brand", label: "Brand", value: conversation.brand },
+      ...productQuestionFacts(conversation, shipment)
+    ];
+    const answer = await this.intentExtractor.answerQuestion?.({
+      language: conversation.language,
+      question,
+      facts,
+      recentMessages
+    });
+    if (isGroundedAnswer(answer, facts)) return answer.text;
+    return productQuestionAnswer(conversation.productName, conversation.brand, conversation.language);
+  }
+
   private async persistAndReply(conversation: Conversation, response: string): Promise<Message[]> {
     conversation.updatedAt = this.now();
     await this.repository.save(conversation);
@@ -376,11 +403,9 @@ function reasonFact(reason: NdrReason): string {
 function shipmentQuestionFacts(conversation: Conversation, shipment: Shipment): GroundedFact[] {
   const facts: GroundedFact[] = [
     { id: "ndr.reason", label: "Recorded delivery issue", value: reasonFact(conversation.reason) },
-    { id: "shipment.brand", label: "Brand", value: conversation.brand }
+    { id: "shipment.brand", label: "Brand", value: conversation.brand },
+    ...productQuestionFacts(conversation, shipment)
   ];
-  if (conversation.productName) {
-    facts.push({ id: "shipment.product", label: "Product", value: conversation.productName });
-  }
   if (conversation.attemptedAt && Number.isFinite(conversation.attemptedAt.getTime())) {
     facts.push({ id: "ndr.attempted_at", label: "Recorded delivery-attempt timestamp (UTC)", value: conversation.attemptedAt.toISOString() });
   }
@@ -414,6 +439,123 @@ function shipmentQuestionFacts(conversation: Conversation, shipment: Shipment): 
     }
   }
   return facts;
+}
+
+const productFieldDefinitions: Array<{ key: string; label: string; aliases: string[] }> = [
+  { key: "name", label: "Product name", aliases: ["name", "title", "product_name", "product_title", "item_name"] },
+  { key: "brand", label: "Product brand", aliases: ["brand"] },
+  { key: "manufacturer", label: "Manufacturer", aliases: ["manufacturer", "maker"] },
+  { key: "description", label: "Product description", aliases: ["description", "product_description"] },
+  { key: "sku", label: "SKU or product code", aliases: ["sku", "product_sku", "product_code", "item_code"] },
+  { key: "variant", label: "Product variant", aliases: ["variant", "variant_name", "option"] },
+  { key: "size", label: "Product size", aliases: ["size", "product_size"] },
+  { key: "color", label: "Product color", aliases: ["color", "colour"] },
+  { key: "model", label: "Product model", aliases: ["model", "model_number"] },
+  { key: "category", label: "Product category", aliases: ["category", "product_type"] },
+  { key: "material", label: "Product material", aliases: ["material", "fabric"] },
+  { key: "quantity", label: "Quantity", aliases: ["quantity", "qty"] },
+  { key: "unit_price", label: "Unit price", aliases: ["unit_price", "price"] },
+  { key: "currency", label: "Price currency", aliases: ["currency"] },
+  { key: "weight", label: "Product weight", aliases: ["weight"] },
+  { key: "dimensions", label: "Product dimensions", aliases: ["dimensions"] }
+];
+
+function productQuestionFacts(conversation: Conversation, shipment: Shipment | null): GroundedFact[] {
+  const records = productRecords(shipment);
+  const facts: GroundedFact[] = [];
+
+  records.forEach((record, index) => {
+    for (const field of productFieldDefinitions) {
+      const value = productFieldValue(record, field);
+      if (!value) continue;
+      facts.push({
+        id: `shipment.product.${index}.${field.key}`,
+        label: records.length > 1 ? `Item ${index + 1} ${field.label.toLowerCase()}` : field.label,
+        value
+      });
+    }
+  });
+
+  if (conversation.productName && !facts.some((fact) => fact.id.endsWith(".name"))) {
+    const value = safeProductText(conversation.productName);
+    if (value) facts.unshift({ id: "shipment.product.0.name", label: "Product name", value });
+  }
+  return facts;
+}
+
+function productRecords(shipment: Shipment | null): Array<Record<string, unknown>> {
+  if (!shipment) return [];
+  const containers = [shipment, asRecord(shipment.order)].filter((value): value is Record<string, unknown> => value !== null);
+  for (const container of containers) {
+    for (const key of ["items", "products"]) {
+      const records = asRecordArray(container[key]);
+      if (records.length > 0) return records;
+    }
+    for (const key of ["item", "product"]) {
+      const record = asRecord(container[key]);
+      if (record) return [record];
+    }
+  }
+  return [];
+}
+
+function productFieldValue(record: Record<string, unknown>, field: { key: string; aliases: string[] }): string | null {
+  let value = findAliasedValue(record, field.aliases);
+  if (value === undefined && field.key !== "variant") {
+    for (const key of ["variant", "attributes", "options"]) {
+      const nested = asRecord(record[key]);
+      if (!nested) continue;
+      value = findAliasedValue(nested, field.aliases);
+      if (value !== undefined) break;
+    }
+  }
+  if (field.key === "variant" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const variant = asRecord(value);
+    if (!variant) return null;
+    const parts = ["name", "size", "color", "colour", "model"]
+      .map((key) => safeProductText(variant[key]))
+      .filter((part): part is string => part !== null);
+    return parts.length > 0 ? parts.join(", ") : null;
+  }
+  return safeProductText(value);
+}
+
+function findAliasedValue(record: Record<string, unknown>, aliases: string[]): unknown {
+  const normalizedAliases = new Set(aliases.map(normalizeFieldName));
+  return Object.entries(record).find(([key]) => normalizedAliases.has(normalizeFieldName(key)))?.[1];
+}
+
+function asRecordArray(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.map(asRecord).filter((record): record is Record<string, unknown> => record !== null)
+    : [];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function normalizeFieldName(value: string): string {
+  return value.toLowerCase().replace(/[_\-\s]/g, "");
+}
+
+function safeProductText(value: unknown): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  if (typeof value === "number" && !Number.isFinite(value)) return null;
+  const text = String(value).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 500);
+  return text ? redactForLlm(text) : null;
+}
+
+function isGroundedAnswer(answer: GroundedAnswer | null | undefined, facts: GroundedFact[]): answer is GroundedAnswer {
+  return Boolean(
+    answer?.answerable &&
+    answer.text &&
+    answer.factIds.length > 0 &&
+    answer.factIds.every((id) => facts.some((fact) => fact.id === id)) &&
+    !containsForbiddenPromise(answer.text)
+  );
 }
 
 function isSafeTmsValue(value: unknown): value is string {
@@ -476,7 +618,7 @@ function attemptTimeAnswer(attemptedAt: Date | null, language: ConversationLangu
 
 function isSpecificShipmentFactQuestion(text: string): boolean {
   const asksQuestion = /(?:\b(?:what|when|where|why|which|who|how|kya|kab|kahan|kyun|kyu|kaunsa|kitna|kitni|kitne|என்ன|எப்போது|எங்கே|ஏன்)\b|क्या|कब|कहाँ|क्यों|कितना|कितनी|कितने|कौन)/iu.test(text);
-  const asksForShipmentFact = /(?:\b(?:status|tracking|payment|item|product|parcel|shipment|order|delivery|courier|attempt|came|arrived|happened)\b|டெலிவரி|கூரியர்|ऑर्डर|डिलीवरी)/iu.test(text);
+  const asksForShipmentFact = /(?:\b(?:status|tracking|payment|item|product|parcel|shipment|order|delivery|courier|attempt|came|arrived|happened|description|sku|variant|size|colou?r|model|category|material|quantity|price|cost|weight|dimensions)\b|டெலிவரி|கூரியர்|ஆடை|அளவு|ऑर्डर|डिलीवरी|आकार|रंग|कीमत|मूल्य)/iu.test(text);
   const asksForOptions = /\b(?:options?|reschedule|address|prepaid|return|slot)\b|पता बदल|रीशेड्यूल|முகவரி|திரும்ப/iu.test(text);
   return asksQuestion && asksForShipmentFact && !asksForOptions;
 }
