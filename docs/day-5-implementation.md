@@ -57,6 +57,8 @@ The first supported explanation route is `explain_issue`: a question such as `hi
 
 Shipment-specific questions use a separate path: classify as `shipment_question` → fetch the shipment by the conversation's AWB through the server-owned TMS client → project only approved fields (status, next-attempt date/window, payment mode, NDR reason/attempt time, brand/product, and timeline event names/timestamps) → ask the LLM to answer from those facts and return the fact IDs it used. The application rejects answers with missing or unknown fact IDs, prohibited claims, or no supporting facts. TMS timeline `detail`, address, phone, and other arbitrary shipment properties are not sent to the model.
 
+High-confidence delivery-attempt-time questions (including short follow-ups such as `kitne baje aaya`) bypass LLM classification and use the persisted NDR timestamp, formatted in IST by the server. Clear shipment fact questions also use the TMS lookup if the classifier returns `unknown` or `ask_options`, reducing generic-option fallbacks.
+
 The LLM cannot choose a URL, access credentials, or perform a TMS write. A missing fact yields an explicit “I can't confirm” answer; a TMS lookup failure queues human support. This is intentionally a bounded read capability, not unrestricted tool calling. `LLM_PROVIDER=groq` and `GROQ_API_KEY` must be configured for new-language/question classification and composition; deterministic safety and action handling remain in application code.
 
 ## Live provider verification
