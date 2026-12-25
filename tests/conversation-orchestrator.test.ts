@@ -205,23 +205,13 @@ describe("conversation orchestrator", () => {
     expect(receivedFacts.some((fact) => fact.value.includes("private courier phone"))).toBe(false);
   });
 
-  it("uses the shipment-question route when the classifier calls a factual question an options request", async () => {
-    let shipmentRead = false;
-    const client = new TmsClient({
-      baseUrl: "https://sandbox.example.test",
-      apiKey: "tenant-key",
-      fetchFn: async () => {
-        shipmentRead = true;
-        return new Response(JSON.stringify({ awb: "DLV126" }), { status: 200 });
-      }
-    });
+  it("answers product questions from saved context without relying on the LLM", async () => {
+    let extractorCalled = false;
+    const client = new TmsClient({ baseUrl: "https://sandbox.example.test", apiKey: "tenant-key" });
     const extractor: IntentExtractor = {
-      extract: async () => ({ intent: "ask_options", language: "hinglish", date: null, slot: null, confidence: 0.9 }),
-      answerQuestion: async (input) => {
-        const product = input.facts.find((fact) => fact.id === "shipment.product");
-        return product
-          ? { answerable: true, text: "Delivery mein aapka Kurta tha.", factIds: [product.id] }
-          : { answerable: false, text: "", factIds: [] };
+      extract: async () => {
+        extractorCalled = true;
+        return null;
       }
     };
     const orchestrator = new ConversationOrchestrator(
@@ -241,8 +231,42 @@ describe("conversation orchestrator", () => {
 
     const replies = await orchestrator.receive(started.conversation.id, "delivery m kya aaya tha");
 
+    expect(replies[0]?.text).toContain("Wakefit Kurta");
+    expect(replies[0]?.text).toMatch(/delivery abhi complete nahi hui/i);
+    expect(extractorCalled).toBe(false);
+  });
+
+  it("uses the shipment-question route when the classifier calls a factual question an options request", async () => {
+    let shipmentRead = false;
+    const client = new TmsClient({
+      baseUrl: "https://sandbox.example.test",
+      apiKey: "tenant-key",
+      fetchFn: async () => {
+        shipmentRead = true;
+        return new Response(JSON.stringify({ awb: "DLV126", status: "IN_TRANSIT" }), { status: 200 });
+      }
+    });
+    const extractor: IntentExtractor = {
+      extract: async () => ({ intent: "ask_options", language: "hinglish", date: null, slot: null, confidence: 0.9 }),
+      answerQuestion: async (input) => {
+        const status = input.facts.find((fact) => fact.id === "shipment.status");
+        return status
+          ? { answerable: true, text: "Shipment abhi transit mein hai.", factIds: [status.id] }
+          : { answerable: false, text: "", factIds: [] };
+      }
+    };
+    const orchestrator = new ConversationOrchestrator(
+      new InMemoryConversationRepository(),
+      new DeliveryActionService(new InMemoryActionRepository(), client),
+      client,
+      extractor
+    );
+    const started = await orchestrator.start({ awb: "DLV126", reason: "CUSTOMER_NOT_REACHABLE", encryptedTmsKey: "sealed" });
+
+    const replies = await orchestrator.receive(started.conversation.id, "order ka status kya hai");
+
     expect(shipmentRead).toBe(true);
-    expect(replies[0]?.text).toBe("Delivery mein aapka Kurta tha.");
+    expect(replies[0]?.text).toBe("Shipment abhi transit mein hai.");
   });
 
   it("does not present a shipment answer when the model cites unknown facts", async () => {
