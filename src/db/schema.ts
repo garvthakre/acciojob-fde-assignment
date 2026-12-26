@@ -85,3 +85,11 @@ export const telegramChatLinks = pgTable("telegram_chat_links", {
   awb: varchar("awb", { length: 64 }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
 }, (table) => [index("telegram_chat_links_conversation_idx").on(table.conversationId)]);
+
+/** Stores a keyed hash for the one configured Twilio demo recipient, not the phone number itself. */
+export const twilioDemoLinks = pgTable("twilio_demo_links", {
+  recipientKey: varchar("recipient_key", { length: 64 }).primaryKey(),
+  conversationId: uuid("conversation_id").notNull(),
+  awb: varchar("awb", { length: 64 }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [index("twilio_demo_links_conversation_idx").on(table.conversationId)]);
