@@ -27,6 +27,7 @@ Core backend, evaluator endpoints, multilingual conversation pipeline (determini
   - **Reminder worker** (every 60s): sends at most one reminder at 24h on unanswered conversations, then moves them to `HUMAN_QUEUE`.
   - **Ambiguous-write recovery worker** (every 60s): reconciles `UNKNOWN` actions against the verified live TMS shipment shape with per-action error isolation.
   - **NDR poll reconciliation** (immediate startup run + every `NDR_POLL_INTERVAL_MS`, when `TMS_SYNC_API_KEY` is set) plus optional webhook auto-registration when `PUBLIC_BASE_URL` is configured.
+- **Twilio trial sandbox demo** (off by default): a single configured test phone can send `/demo` through the Twilio WhatsApp Sandbox or a trial SMS number. Replies use the same `EvaluationService` pipeline as web chat and Telegram. It does not message customer phone numbers; the webhook verifies Twilio signatures and silently ignores any sender/number outside the configured test pair.
 
 ## Project documents
 
@@ -61,6 +62,10 @@ Copy `.env.example` to `.env` and configure:
 | `TELEGRAM_BOT_TOKEN` | Optional Telegram Bot API token enabling `POST /api/channels/telegram/webhook` and `/ops` reply relay. |
 | `TELEGRAM_WEBHOOK_SECRET` | Secret verified on `x-telegram-bot-api-secret-token` (required in production when Telegram is enabled). |
 | `TELEGRAM_ENABLE_DEMO` | Optional (`false` by default). Set `true` on sandbox deployments to enable `/demo` and `t.me/<bot>?start=demo`. |
+| `TWILIO_DEMO_ENABLED` | Optional (`false` by default). Enables the test-only Twilio inbound demo; requires the three settings below and `PUBLIC_BASE_URL`. |
+| `TWILIO_AUTH_TOKEN` | Twilio Account Auth Token used only to validate `X-Twilio-Signature`; never expose it in the browser or commit it. |
+| `TWILIO_TEST_RECIPIENT` | The one permitted test phone, in E.164 format (for example `+919876543210`). No other sender can create or use a demo conversation. |
+| `TWILIO_SENDER_ADDRESS` | Expected inbound Twilio address, e.g. WhatsApp Sandbox `whatsapp:+14155238886`, or your trial SMS number `+1...`. |
 | `PUBLIC_BASE_URL` | Optional public HTTPS base URL; auto-registers TMS and Telegram webhooks on startup when configured. |
 | `NDR_POLL_INTERVAL_MS` | Polling interval in ms (default `120000`, min `60000`). |
 | `AUTOMATION_CASE_COST_INR` | Configurable per-case cost assumption for estimated cost/rescue (default `1.5`). |
@@ -82,6 +87,24 @@ The container automatically runs `npm run db:migrate && npm start`. Open:
 - Ops console: `http://localhost:3000/ops`
 - Customer chat: `http://localhost:3000/chat/<conversation_id>`
 
+### Try the Twilio demo on a free trial
+
+The demo works with Twilio's **WhatsApp Sandbox** and does not require buying a number, creating a Messaging Service, or configuring outbound API credentials. It is intentionally limited to one test phone and starts only when that phone sends an inbound message.
+
+1. In Twilio Console, open **Messaging → Try it out → Send a WhatsApp message** (WhatsApp Sandbox). Follow the page's instructions to join the Sandbox from your own WhatsApp number.
+2. Deploy this app at a public HTTPS address. On Render, set `PUBLIC_BASE_URL` to the service URL (for example `https://your-service.onrender.com`) and set:
+   - `TWILIO_DEMO_ENABLED=true`
+   - `TWILIO_AUTH_TOKEN` to the Account Auth Token from Twilio Console
+   - `TWILIO_TEST_RECIPIENT` to the same phone that joined, in E.164 format
+   - `TWILIO_SENDER_ADDRESS=whatsapp:+14155238886` (the Sandbox sender shown by Twilio; use the sender displayed in your Sandbox if it differs)
+3. In the WhatsApp Sandbox settings, set **When a message comes in** to `https://your-service.onrender.com/api/channels/twilio/webhook`, method **HTTP POST**. Set the exact same public URL as `PUBLIC_BASE_URL`; Twilio signature verification depends on it.
+4. Restart/redeploy the service, then send `/demo` from the joined WhatsApp number. The app creates a sandbox TMS tenant, opens an available demo NDR, and replies with the greeting and demo AWB. Continue chatting naturally; `/status` reports the conversation and `/reset` unlinks it.
+5. Apply the new database migration during deployment (`npm run db:migrate`; the Docker entrypoint already does this).
+
+For **trial SMS** instead, configure the Twilio trial phone number's incoming-message webhook to the same endpoint, set `TWILIO_SENDER_ADDRESS` to that number in E.164 format, and set `TWILIO_TEST_RECIPIENT` to a Twilio-verified test recipient. Trial SMS can only be sent to verified recipients and may include Twilio trial branding; country-specific restrictions apply. Choose only one channel/sender for this demo.
+
+If you run locally, use an HTTPS tunnel and put its public URL in both Twilio and `PUBLIC_BASE_URL`. Never paste Twilio credentials into chat or source control. The Twilio demo is **not** customer outreach: production outreach still needs a customer-contact/consent source, approved message templates, an outbox, and outcome data.
+
 Useful scripts:
 
 ```bash
@@ -96,5 +119,5 @@ npm run db:migrate   # Apply Drizzle PostgreSQL migrations
 ## Deployment notes
 
 - Run a **single API replica** while reminder/recovery/poll timers and the per-key rate limiter are in-process.
-- Ensure migrations `drizzle/0005_loving_exiles.sql`, `drizzle/0006_easy_boomerang.sql`, and `drizzle/0007_zippy_caretaker.sql` are committed and applied on deployment.
+- Ensure migrations `drizzle/0005_loving_exiles.sql`, `drizzle/0006_easy_boomerang.sql`, `drizzle/0007_zippy_caretaker.sql`, and `drizzle/0008_fine_amphibian.sql` are committed and applied on deployment.
 - Keep `data/pilot-pack/` and `.env` out of Git (both are ignored).
