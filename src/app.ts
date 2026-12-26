@@ -1,4 +1,6 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import formbody from "@fastify/formbody";
+import twilio from "twilio";
 import { z } from "zod";
 import { createDatabase } from "./db/client.js";
 import { EvaluationService } from "./eval/evaluation-service.js";
@@ -6,6 +8,9 @@ import { createIntentExtractor } from "./ai/intent-extractor.js";
 import { TelegramBotService, telegramUpdateSchema } from "./channels/telegram-bot-service.js";
 import { TelegramClient } from "./channels/telegram-client.js";
 import { DrizzleTelegramLinkRepository } from "./channels/telegram-link-repository.js";
+import { TwilioDemoService } from "./channels/twilio-demo-service.js";
+import { DrizzleTwilioDemoLinkRepository } from "./channels/twilio-demo-link-repository.js";
+import { validateTwilioWebhook } from "./channels/twilio-messaging.js";
 import { NdrIngestionService } from "./ingestion/ndr-ingestion-service.js";
 import { NdrInboxRepository } from "./ingestion/ndr-inbox-repository.js";
 import { InMemoryIpRateLimiter, securityHeaders, verifyOpsAuth, verifyWebhookSecret } from "./security/http-security.js";
@@ -19,6 +24,7 @@ type AppOptions = {
   databaseUrl: string; tmsBaseUrl: string; encryptionKey: string; llmProvider?: "disabled" | "groq"; groqApiKey?: string; groqModel?: string;
   syncApiKey?: string; webhookSecret?: string; opsAuthToken?: string;
   telegramBotToken?: string; telegramWebhookSecret?: string; telegramEnableDemo?: boolean;
+  twilioDemoEnabled?: boolean; twilioAuthToken?: string; twilioTestRecipient?: string; twilioSenderAddress?: string;
   publicBaseUrl?: string; pollIntervalMs?: number;
   automationCaseCostInr?: number;
 };
@@ -45,10 +51,14 @@ export function createApp(options: AppOptions) {
         "req.body.tms_api_key",
         "req.body.text",
         "req.body.customer",
-        "req.body.address"
+        "req.body.address",
+        "req.body.From",
+        "req.body.To",
+        "req.body.Body"
       ]
     }
   });
+  app.register(formbody);
   const database = createDatabase(options.databaseUrl);
   const evaluation = new EvaluationService(database, options.tmsBaseUrl, options.encryptionKey, createIntentExtractor({
     NODE_ENV: nodeEnv, PORT: 3000, DATABASE_URL: options.databaseUrl, TMS_BASE_URL: options.tmsBaseUrl,
@@ -57,6 +67,8 @@ export function createApp(options: AppOptions) {
     TMS_SYNC_API_KEY: options.syncApiKey, TMS_WEBHOOK_SECRET: options.webhookSecret, OPS_AUTH_TOKEN: options.opsAuthToken,
     TELEGRAM_BOT_TOKEN: options.telegramBotToken, TELEGRAM_WEBHOOK_SECRET: options.telegramWebhookSecret,
     TELEGRAM_ENABLE_DEMO: options.telegramEnableDemo ?? false,
+    TWILIO_DEMO_ENABLED: options.twilioDemoEnabled ?? false, TWILIO_AUTH_TOKEN: options.twilioAuthToken,
+    TWILIO_TEST_RECIPIENT: options.twilioTestRecipient, TWILIO_SENDER_ADDRESS: options.twilioSenderAddress,
     PUBLIC_BASE_URL: options.publicBaseUrl, NDR_POLL_INTERVAL_MS: options.pollIntervalMs ?? 120_000,
     AUTOMATION_CASE_COST_INR: options.automationCaseCostInr ?? 1.5
   }));
@@ -106,6 +118,19 @@ export function createApp(options: AppOptions) {
         syncApiKey: options.syncApiKey,
         enableDemo: options.telegramEnableDemo ?? false
       })
+    : undefined;
+  const twilioDemo = options.twilioDemoEnabled && options.twilioAuthToken &&
+    options.twilioTestRecipient && options.twilioSenderAddress
+    ? new TwilioDemoService(
+        new DrizzleTwilioDemoLinkRepository(database.db),
+        evaluation,
+        {
+          tmsBaseUrl: options.tmsBaseUrl,
+          authToken: options.twilioAuthToken,
+          testRecipient: options.twilioTestRecipient,
+          expectedFrom: options.twilioSenderAddress
+        }
+      )
     : undefined;
 
   const runNonOverlapping = (name: string, task: () => Promise<unknown>) => {
@@ -279,6 +304,42 @@ export function createApp(options: AppOptions) {
       request.log.error(error, "Failed to process Telegram update");
     }
     return { ok: true };
+  });
+  app.post("/api/channels/twilio/webhook", async (request, reply) => {
+    if (!checkRateLimit(request, reply, webhookLimiter)) return;
+    if (!twilioDemo || !options.twilioAuthToken || !options.publicBaseUrl) {
+      return reply.code(503).send({ error: "Twilio sandbox demo is not configured" });
+    }
+
+    const parameters = z.record(z.string(), z.union([z.string(), z.array(z.string())])).safeParse(request.body);
+    if (!parameters.success) return reply.code(400).send({ error: "Invalid Twilio webhook payload" });
+    const signature = typeof request.headers["x-twilio-signature"] === "string"
+      ? request.headers["x-twilio-signature"]
+      : undefined;
+    const webhookUrl = new URL("/api/channels/twilio/webhook", options.publicBaseUrl).toString();
+    if (!validateTwilioWebhook(options.twilioAuthToken, signature, webhookUrl, parameters.data)) {
+      return reply.code(401).send({ error: "Invalid Twilio webhook signature" });
+    }
+    const parsed = z.object({
+      From: z.string().min(1).max(64),
+      To: z.string().min(1).max(64),
+      Body: z.string().max(4_000)
+    }).passthrough().safeParse(parameters.data);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid Twilio message payload" });
+
+    const response = new twilio.twiml.MessagingResponse();
+    try {
+      const messages = await twilioDemo.handleInbound({
+        from: parsed.data.From,
+        to: parsed.data.To,
+        body: parsed.data.Body
+      });
+      for (const message of messages) response.message(message);
+    } catch (error) {
+      request.log.error(error, "Failed to process Twilio sandbox message");
+      response.message("The Dellivery sandbox demo could not process that message. Please try /demo again.");
+    }
+    return reply.type("text/xml; charset=utf-8").send(response.toString());
   });
   app.get("/chat/:id", async (request, reply) => {
     const params = conversationParams.safeParse(request.params);
