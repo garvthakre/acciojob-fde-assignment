@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import twilio from "twilio";
 import { createApp } from "../src/app.js";
 import { loadEnvironment } from "../src/config/env.js";
 import { InMemoryIpRateLimiter, timingSafeEqualString, verifyOpsAuth, verifyWebhookSecret } from "../src/security/http-security.js";
@@ -74,6 +75,33 @@ describe("HTTP security helpers", () => {
     expect(parsed.OPS_AUTH_TOKEN).toBeUndefined();
     expect(parsed.TELEGRAM_BOT_TOKEN).toBeUndefined();
     expect(parsed.TELEGRAM_ENABLE_DEMO).toBe(false);
+    expect(parsed.TWILIO_DEMO_ENABLED).toBe(false);
+  });
+
+  it("requires a strictly scoped Twilio test recipient and public webhook URL", () => {
+    const base = {
+      DATABASE_URL: "postgres://postgres:postgres@localhost:5432/test",
+      TMS_BASE_URL: "https://sandbox.example.test",
+      ACTION_ENCRYPTION_KEY: validKey,
+      TWILIO_DEMO_ENABLED: "true"
+    };
+
+    expect(() => loadEnvironment(base)).toThrow(/TWILIO_AUTH_TOKEN/);
+    expect(() => loadEnvironment({
+      ...base,
+      TWILIO_AUTH_TOKEN: "test-auth-token",
+      TWILIO_TEST_RECIPIENT: "919876543210",
+      TWILIO_SENDER_ADDRESS: "whatsapp:+14155238886",
+      PUBLIC_BASE_URL: "https://example.test"
+    })).toThrow(/TWILIO_TEST_RECIPIENT/);
+    expect(loadEnvironment({
+      ...base,
+      TWILIO_AUTH_TOKEN: "test-auth-token",
+      TWILIO_TEST_RECIPIENT: "+919876543210",
+      TWILIO_SENDER_ADDRESS: "whatsapp:+14155238886",
+      PUBLIC_BASE_URL: "https://example.test",
+      NODE_ENV: "production"
+    }).TWILIO_DEMO_ENABLED).toBe(true);
   });
 
   it("enforces security headers, ops auth, and webhook auth in production mode", async () => {
@@ -152,6 +180,73 @@ describe("HTTP security helpers", () => {
       expect(readyDown.statusCode).toBe(503);
     } finally {
       await app.close();
+    }
+  });
+
+  it("rejects unsigned Twilio requests and disables the webhook by default", async () => {
+    const unconfigured = createApp({
+      nodeEnv: "production",
+      databaseUrl: "postgres://postgres:postgres@127.0.0.1:5432/unused",
+      tmsBaseUrl: "https://sandbox.example.test",
+      encryptionKey: validKey
+    });
+    try {
+      const disabled = await unconfigured.inject({
+        method: "POST",
+        url: "/api/channels/twilio/webhook",
+        payload: "From=%2B919876543210&To=whatsapp%3A%2B14155238886&Body=%2Fdemo",
+        headers: { "content-type": "application/x-www-form-urlencoded" }
+      });
+      expect(disabled.statusCode).toBe(503);
+    } finally {
+      await unconfigured.close();
+    }
+
+    const configured = createApp({
+      nodeEnv: "production",
+      databaseUrl: "postgres://postgres:postgres@127.0.0.1:5432/unused",
+      tmsBaseUrl: "https://sandbox.example.test",
+      encryptionKey: validKey,
+      publicBaseUrl: "https://example.test",
+      twilioDemoEnabled: true,
+      twilioAuthToken: "test-auth-token",
+      twilioTestRecipient: "+919876543210",
+      twilioSenderAddress: "whatsapp:+14155238886"
+    });
+    try {
+      const callbackParams = {
+        From: "whatsapp:+919876543210",
+        To: "whatsapp:+14155238886",
+        Body: "/help",
+        MessageSid: "SM123"
+      };
+      const signature = twilio.getExpectedTwilioSignature(
+        "test-auth-token",
+        "https://example.test/api/channels/twilio/webhook",
+        callbackParams
+      );
+      const signed = await configured.inject({
+        method: "POST",
+        url: "/api/channels/twilio/webhook",
+        payload: new URLSearchParams(callbackParams).toString(),
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-twilio-signature": signature
+        }
+      });
+      expect(signed.statusCode).toBe(200);
+      expect(signed.headers["content-type"]).toContain("text/xml");
+      expect(signed.body).toContain("Send /demo");
+
+      const unsigned = await configured.inject({
+        method: "POST",
+        url: "/api/channels/twilio/webhook",
+        payload: "From=whatsapp%3A%2B919876543210&To=whatsapp%3A%2B14155238886&Body=%2Fdemo",
+        headers: { "content-type": "application/x-www-form-urlencoded" }
+      });
+      expect(unsigned.statusCode).toBe(401);
+    } finally {
+      await configured.close();
     }
   });
 });
