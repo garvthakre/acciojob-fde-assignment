@@ -16,6 +16,10 @@ const app = createApp({
   telegramBotToken: environment.TELEGRAM_BOT_TOKEN,
   telegramWebhookSecret: environment.TELEGRAM_WEBHOOK_SECRET,
   telegramEnableDemo: environment.TELEGRAM_ENABLE_DEMO,
+  twilioDemoEnabled: environment.TWILIO_DEMO_ENABLED,
+  twilioAuthToken: environment.TWILIO_AUTH_TOKEN,
+  twilioTestRecipient: environment.TWILIO_TEST_RECIPIENT,
+  twilioSenderAddress: environment.TWILIO_SENDER_ADDRESS,
   publicBaseUrl: environment.PUBLIC_BASE_URL,
   pollIntervalMs: environment.NDR_POLL_INTERVAL_MS,
   automationCaseCostInr: environment.AUTOMATION_CASE_COST_INR
