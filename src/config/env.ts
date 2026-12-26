@@ -8,6 +8,11 @@ const emptyToUndefined = (value: unknown) => {
 
 const optionalString = (minLength: number) => z.preprocess(emptyToUndefined, z.string().min(minLength).optional());
 const optionalUrl = z.preprocess(emptyToUndefined, z.string().url().optional());
+const booleanFromString = (defaultValue: boolean) => z.preprocess((value) => {
+  if (value === undefined || (typeof value === "string" && value.trim() === "")) return defaultValue;
+  if (typeof value === "boolean") return value;
+  return String(value).trim().toLowerCase() === "true";
+}, z.boolean());
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -23,11 +28,11 @@ const environmentSchema = z.object({
   OPS_AUTH_TOKEN: optionalString(16),
   TELEGRAM_BOT_TOKEN: optionalString(10),
   TELEGRAM_WEBHOOK_SECRET: optionalString(16),
-  TELEGRAM_ENABLE_DEMO: z.preprocess((value) => {
-    if (value === undefined || (typeof value === "string" && value.trim() === "")) return false;
-    if (typeof value === "boolean") return value;
-    return String(value).trim().toLowerCase() === "true";
-  }, z.boolean()).default(false),
+  TELEGRAM_ENABLE_DEMO: booleanFromString(false).default(false),
+  TWILIO_DEMO_ENABLED: booleanFromString(false).default(false),
+  TWILIO_AUTH_TOKEN: optionalString(1),
+  TWILIO_TEST_RECIPIENT: optionalString(1),
+  TWILIO_SENDER_ADDRESS: optionalString(1),
   PUBLIC_BASE_URL: optionalUrl,
   NDR_POLL_INTERVAL_MS: z.coerce.number().int().min(60_000).default(120_000),
   AUTOMATION_CASE_COST_INR: z.coerce.number().min(0).default(1.5)
@@ -47,6 +52,22 @@ const environmentSchema = z.object({
       path: ["ACTION_ENCRYPTION_KEY"],
       message: "ACTION_ENCRYPTION_KEY must not be the placeholder all-zero key in production"
     });
+  }
+
+  if (env.TWILIO_DEMO_ENABLED) {
+    if (!env.TWILIO_AUTH_TOKEN) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["TWILIO_AUTH_TOKEN"], message: "Required when TWILIO_DEMO_ENABLED=true" });
+    }
+    if (!env.TWILIO_TEST_RECIPIENT || !/^\+[1-9]\d{7,14}$/.test(env.TWILIO_TEST_RECIPIENT)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["TWILIO_TEST_RECIPIENT"], message: "Set a single test recipient in E.164 format, such as +14155550123" });
+    }
+    const sender = env.TWILIO_SENDER_ADDRESS;
+    if (!sender || !/^(whatsapp:)?\+[1-9]\d{7,14}$/.test(sender)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["TWILIO_SENDER_ADDRESS"], message: "Set the Twilio sender address in E.164 format, optionally prefixed with whatsapp:" });
+    }
+    if (!env.PUBLIC_BASE_URL || (env.NODE_ENV === "production" && new URL(env.PUBLIC_BASE_URL).protocol !== "https:")) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["PUBLIC_BASE_URL"], message: "A public HTTPS base URL is required for Twilio webhooks" });
+    }
   }
 });
 
