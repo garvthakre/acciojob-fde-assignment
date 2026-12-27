@@ -1,0 +1,97 @@
+batch_id: "B02"
+completed_tasks: ["T035"]
+blocked_tasks: []
+required_endpoints: []
+endpoint_probes:
+  - method: GET
+    path: /demo
+    status: 200
+    result: PASS
+  - method: GET
+    path: /api/demo/state
+    status: 200
+    result: PASS
+  - method: GET
+    path: /api/demo/cases/:id
+    status: 200
+    result: PASS
+  - method: POST
+    path: /api/demo/cases/:id/customer-messages
+    status: 200
+    result: PASS
+  - method: POST
+    path: /api/demo/cases/:id/takeover
+    status: 200
+    result: PASS
+  - method: POST
+    path: /api/demo/cases/:id/messages
+    status: 200
+    result: PASS
+  - method: POST
+    path: /api/demo/cases/:id/resolve
+    status: 200
+    result: PASS
+  - method: POST
+    path: /api/demo/reset
+    status: 200
+    result: PASS
+files_changed:
+  T035:
+    - file: "src/demo/demo-sandbox.ts"
+      change_type: "created"
+      description: "Adds fictional in-memory cases, scripted factual answers, simulated operator actions, and reset."
+    - file: "src/web/demo-sandbox-page.ts"
+      change_type: "created"
+      description: "Adds public interactive demo UI with a persistent synthetic-data/no-live-integration disclosure."
+    - file: "src/app.ts"
+      change_type: "modified"
+      description: "Mounts rate-limited demo-only routes with no-store caching while preserving /ops authentication."
+    - file: "tests/demo-sandbox.test.ts"
+      change_type: "created"
+      description: "Tests demo operations, reset, no-fact abstention, app state isolation, and authenticated /ops."
+    - file: "README.md"
+      change_type: "modified"
+      description: "Documents the public demo route and explicitly warns against removing real ops auth."
+    - file: "plan.md"
+      change_type: "modified"
+      description: "Adds REQ-014/T035 for safe public reviewer access."
+    - file: "checkpoints/plan-to-tasks.yaml"
+      change_type: "modified"
+      description: "Updates task traceability for the sandbox deliverable."
+    - file: "checkpoints/spec-to-plan.yaml"
+      change_type: "modified"
+      description: "Maps REQ-014 to the sandbox plan item."
+    - file: "checkpoints/tasks-to-impl.yaml"
+      change_type: "modified"
+      description: "Records T035 completion and verification."
+upstream_artifacts_consumed:
+  T035:
+    - artifact: "plan.md"
+      used_for: "Production authentication constraints and user request for public evaluator testing."
+    - artifact: "checkpoints/spec-to-plan.yaml"
+      used_for: "Requirement traceability for REQ-014."
+evidence_mapping:
+  T035:
+    - upstream: "plan.md#T035"
+      output: "src/demo/demo-sandbox.ts; src/web/demo-sandbox-page.ts; src/app.ts"
+      evidence: "tests/demo-sandbox.test.ts confirms demo routes work publicly while /ops still returns 401."
+traceability:
+  - requirement: "REQ-014"
+    plan_item: "8.3"
+    task: "T035"
+    files: ["src/demo/demo-sandbox.ts", "src/web/demo-sandbox-page.ts", "src/app.ts", "tests/demo-sandbox.test.ts"]
+    status: "completed"
+protocol_violation: false
+errors: []
+warnings:
+  - severity: "MEDIUM"
+    message: "Demo interactions are scripted and in-memory; they do not exercise live LLM, TMS, or Twilio integrations. State resets on restart and is local to one server process."
+  - severity: "LOW"
+    message: "Visual browser automation was unavailable because the local Playwright Chromium executable is not installed; the public page and demo APIs passed live HTTP smoke tests."
+test_results:
+  T035:
+    command: "npm test; npm run typecheck; npm run build"
+    passed: 85
+    failed: 0
+    skipped: 0
+    failures: []
