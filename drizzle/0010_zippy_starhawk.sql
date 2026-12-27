@@ -1,0 +1,3 @@
+ALTER TABLE "ndr_inbox" ADD CONSTRAINT "ndr_inbox_cohort_check" CHECK ("ndr_inbox"."cohort" in ('CONTROL', 'TREATMENT', 'HISTORICAL'));--> statement-breakpoint
+ALTER TABLE "shipment_outcomes" ADD CONSTRAINT "shipment_outcomes_cohort_check" CHECK ("shipment_outcomes"."cohort" in ('CONTROL', 'TREATMENT', 'HISTORICAL'));--> statement-breakpoint
+ALTER TABLE "shipment_outcomes" ADD CONSTRAINT "shipment_outcomes_outcome_check" CHECK ("shipment_outcomes"."outcome" in ('DELIVERED', 'RTO'));
