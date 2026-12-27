@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "smoke": "tsx scripts/smoke-test.ts",
     "eval:pilot": "tsx scripts/evaluate-pilot.ts",
+    "eval:factual-qa": "tsx scripts/evaluate-factual-qa.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate"
   },
