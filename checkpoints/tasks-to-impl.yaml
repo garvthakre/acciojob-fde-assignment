@@ -1,0 +1,380 @@
+# Tasks-to-Implementation Traceability Checkpoint
+metadata:
+  generated: "2026-12-27"
+  source_tasks: "plan.md (inline task breakdown)"
+  last_updated: "2026-12-27"
+
+summary:
+  total_tasks: 35
+  completed_tasks: 7
+  in_progress_tasks: 2
+  pending_tasks: 26
+  completion_percentage: 20.0
+
+tasks:
+  - task_id: "T001"
+    description: "Validate the current outcome/cohort foundation and stage migrations."
+    status: "in-progress"
+    implementation:
+      files_changed:
+        - file: ".env.example"
+          change_type: "modified"
+          description: "Documents the outcome webhook secret configuration."
+        - file: "src/app.ts"
+          change_type: "modified"
+          description: "Mounts the authenticated shipment outcome webhook."
+        - file: "src/config/env.ts"
+          change_type: "modified"
+          description: "Loads the outcome webhook secret."
+        - file: "src/db/schema.ts"
+          change_type: "modified"
+          description: "Defines the outcome-event and cohort schema."
+        - file: "src/index.ts"
+          change_type: "modified"
+          description: "Wires outcome ingestion dependencies."
+        - file: "src/ingestion/ndr-inbox-repository.ts"
+          change_type: "modified"
+          description: "Persists treatment/control cohort assignment."
+        - file: "src/ingestion/types.ts"
+          change_type: "modified"
+          description: "Defines cohort metadata."
+        - file: "src/ops/metrics.ts"
+          change_type: "modified"
+          description: "Reports cohort and recorded final-outcome counts."
+        - file: "tests/ndr-ingestion.test.ts"
+          change_type: "modified"
+          description: "Tests cohort assignment and ingestion behavior."
+        - file: "tests/ops-metrics.test.ts"
+          change_type: "modified"
+          description: "Tests outcome/cohort metric calculations."
+        - file: "tests/outcome-webhook.test.ts"
+          change_type: "added"
+          description: "Tests outcome webhook auth, validation, and fail-closed behavior."
+        - file: "drizzle/meta/_journal.json"
+          change_type: "modified"
+          description: "Registers the pending migrations."
+        - file: "src/outcomes/"
+          change_type: "added"
+          description: "Authenticated, idempotent final-outcome receiver foundation."
+        - file: "drizzle/0009_bent_charles_xavier.sql"
+          change_type: "added"
+          description: "Outcome/cohort schema migration; staging application remains outstanding."
+        - file: "drizzle/0010_zippy_starhawk.sql"
+          change_type: "added"
+          description: "Follow-on schema migration; staging application remains outstanding."
+        - file: "drizzle/meta/0009_snapshot.json"
+          change_type: "added"
+          description: "Drizzle schema snapshot for migration 0009."
+        - file: "drizzle/meta/0010_snapshot.json"
+          change_type: "added"
+          description: "Drizzle schema snapshot for migration 0010."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test; npm run typecheck; npm run build"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Local verification passed; migrations were not applied to staging and no authoritative outcome source is connected."
+    upstream_trace:
+      plan_item: "1.1"
+      requirements: ["REQ-005", "REQ-013"]
+      full_trace: "REQ-005,REQ-013 -> Step-1.1 -> T001 -> outcome receiver and migrations"
+
+  - task_id: "T017"
+    description: "Define typed source-attributed evidence facts with safe unknown handling."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "src/eval/evidence.ts"
+          change_type: "added"
+          description: "Allowlisted fact projection, source labels, snapshot check time, safe missing values."
+        - file: "src/eval/evaluation-service.ts"
+          change_type: "modified"
+          description: "Builds evidence from the conversation's saved NDR snapshot."
+        - file: "tests/evidence-card.test.ts"
+          change_type: "added"
+          description: "Tests fact sources, missing values, and unsafe values."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "The displayed check time is when the case snapshot was read, not the courier's arrival or source-event timestamp."
+    upstream_trace:
+      plan_item: "4.1"
+      requirements: ["REQ-003"]
+      full_trace: "REQ-003 -> Step-4.1 -> T017 -> src/eval/evidence.ts"
+
+  - task_id: "T018"
+    description: "Expose and display the source-attributed customer evidence card."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "src/app.ts"
+          change_type: "modified"
+          description: "Evidence route and customer event-report routes."
+        - file: "src/web/customer-chat-page.ts"
+          change_type: "modified"
+          description: "Displays values, provenance, and source-check time."
+        - file: "tests/evidence-route.test.ts"
+          change_type: "added"
+          description: "Tests route mounting and malformed identifiers."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Attempt time is formatted in IST; no courier arrival time is inferred."
+    upstream_trace:
+      plan_item: "4.2"
+      requirements: ["REQ-003"]
+      full_trace: "REQ-003 -> Step-4.2 -> T018 -> customer evidence endpoint and card"
+
+  - task_id: "T019"
+    description: "Persist categorical customer event reports and expose operator review."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "src/eval/evaluation-service.ts"
+          change_type: "modified"
+          description: "Stores categorical report metadata in the shipment timeline."
+        - file: "src/ops/ops-service.ts"
+          change_type: "modified"
+          description: "Loads reports and records review state."
+        - file: "src/web/ops-console-page.ts"
+          change_type: "modified"
+          description: "Shows reports and operator review controls."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test; npm run typecheck; npm run build"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Reports contain categories/fact IDs only; no free-text statement is collected. Database-backed happy-path integration remains unverified."
+    upstream_trace:
+      plan_item: "4.2"
+      requirements: ["REQ-003", "REQ-007"]
+      full_trace: "REQ-003,REQ-007 -> Step-4.2 -> T019 -> customer report and ops review"
+
+  - task_id: "T020"
+    description: "Create a synthetic source-annotated multilingual Q&A starter set."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "tests/fixtures/factual-qa-gold.jsonl"
+          change_type: "added"
+          description: "Twelve English, Hindi, Hinglish, and Tamil cases, including follow-up, missing, and disputed facts."
+        - file: ".gitignore"
+          change_type: "modified"
+          description: "Keeps the synthetic JSONL fixture tracked despite the repository-wide JSONL ignore."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "All examples are synthetic; human review is still required for actual model outputs."
+    upstream_trace:
+      plan_item: "5.1"
+      requirements: ["REQ-004"]
+      full_trace: "REQ-004 -> Step-5.1 -> T020 -> tests/fixtures/factual-qa-gold.jsonl"
+
+  - task_id: "T021"
+    description: "Score factuality, unsupported claims, abstention, language/scenario slices, and optional action outcomes."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "src/eval/factual-qa-evaluator.ts"
+          change_type: "added"
+          description: "Validates citations/response completeness and computes separate score slices."
+        - file: "scripts/evaluate-factual-qa.ts"
+          change_type: "added"
+          description: "Runs the scorer on reviewed JSONL responses."
+        - file: "package.json"
+          change_type: "modified"
+          description: "Adds eval:factual-qa."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm run eval:factual-qa -- <reviewed-responses.jsonl>"
+        passed: 12
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Generated validation annotations verify CLI operation only; they are not measured model quality."
+    upstream_trace:
+      plan_item: "5.2"
+      requirements: ["REQ-004"]
+      full_trace: "REQ-004 -> Step-5.2 -> T021 -> factual Q&A evaluator CLI"
+
+  - task_id: "T022"
+    description: "Test evaluator edge cases and fail the release gate for reviewer-identified unsupported claims."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "tests/factual-qa-evaluator.test.ts"
+          change_type: "added"
+          description: "Tests required response shape, fact citation, abstention, scenario slices, and release-gate status."
+        - file: "README.md"
+          change_type: "modified"
+          description: "Documents required human annotations and CLI release-gate behavior."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test; npm run typecheck; npm run build; factual Q&A CLI pass/fail checks"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Clean synthetic annotations passed; a synthetic unsupported claim returned a nonzero process exit."
+    upstream_trace:
+      plan_item: "5.3"
+      requirements: ["REQ-004"]
+      full_trace: "REQ-004 -> Step-5.3 -> T022 -> regression tests and CLI release gate"
+
+  - task_id: "T035"
+    description: "Provide a public interactive reviewer sandbox isolated from real operations."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "src/demo/demo-sandbox.ts"
+          change_type: "added"
+          description: "Resettable fictional case store with scripted replies and simulated operator actions."
+        - file: "src/web/demo-sandbox-page.ts"
+          change_type: "added"
+          description: "Public interactive demo UI with explicit synthetic-data disclosure."
+        - file: "src/app.ts"
+          change_type: "modified"
+          description: "Mounts rate-limited demo API routes separately from authenticated ops routes."
+        - file: "tests/demo-sandbox.test.ts"
+          change_type: "added"
+          description: "Verifies public synthetic access, demo actions, state isolation, and continued /ops authentication."
+        - file: "README.md"
+          change_type: "modified"
+          description: "Documents /demo, its limitations, and the requirement to keep live ops protected."
+        - file: "plan.md"
+          change_type: "modified"
+          description: "Adds REQ-014 and tracks the reviewer-sandbox task."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test; npm run typecheck; npm run build"
+        passed: 85
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Test exercises the public demo route/API and confirms /ops remains 401 without auth. Demo action calls use only an in-memory store."
+    upstream_trace:
+      plan_item: "8.3"
+      requirements: ["REQ-014"]
+      full_trace: "REQ-014 -> Step-8.3 -> T035 -> /demo synthetic sandbox"
+
+  - task_id: "T027"
+    description: "Add starter deterministic next-best-action rules from currently available reason/state/cohort data."
+    status: "in-progress"
+    implementation:
+      files_changed:
+        - file: "src/ops/next-best-action.ts"
+          change_type: "added"
+          description: "Rule-based recommendations with an explicit basis and rationale."
+        - file: "src/ops/ops-service.ts"
+          change_type: "modified"
+          description: "Includes recommendations in the operator case list."
+        - file: "src/web/ops-console-page.ts"
+          change_type: "modified"
+          description: "Displays recommendation and rationale."
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 81
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Outcome-history/contact/evidence inputs are not yet available; this is a starter ruleset, not the complete history-aware recommendation task."
+    upstream_trace:
+      plan_item: "7.1"
+      requirements: ["REQ-006"]
+      full_trace: "REQ-006 -> Step-7.1 -> T027 -> src/ops/next-best-action.ts"
+
+pending_tasks:
+  - { task_id: "T002", description: "Identify verified contact and consent source.", blocked_by: ["Owner/provider decision"], priority: "P1" }
+  - { task_id: "T003", description: "Select production outbound provider, sender, and templates.", blocked_by: ["Owner/provider decision"], priority: "P1" }
+  - { task_id: "T004", description: "Identify authoritative carrier/TMS final-outcome source.", blocked_by: ["Owner/provider decision"], priority: "P1" }
+  - { task_id: "T005", description: "Approve SLA, metrics, experiment, cost, identity, consent, and retention decisions.", blocked_by: ["Owner decision"], priority: "P1" }
+  - { task_id: "T006", description: "Implement selected identity provider and tenant-aware records.", blocked_by: ["T005"], priority: "P1" }
+  - { task_id: "T007", description: "Test tenant-scoped ops authorization and data access.", blocked_by: ["T006"], priority: "P1" }
+  - { task_id: "T008", description: "Implement verified contact/consent repository and fail-closed checks.", blocked_by: ["T002", "T005"], priority: "P1" }
+  - { task_id: "T009", description: "Implement durable idempotent outreach outbox and status model.", blocked_by: ["T003", "T005"], priority: "P1" }
+  - { task_id: "T010", description: "Implement approved sensitive-data retention and purge.", blocked_by: ["T005"], priority: "P1" }
+  - { task_id: "T011", description: "Implement durable shared worker leases and rate limiting.", blocked_by: ["T005"], priority: "P2" }
+  - { task_id: "T012", description: "Implement durable opt-out retry and alerting.", blocked_by: ["T009"], priority: "P1" }
+  - { task_id: "T013", description: "Implement eligible treatment outreach gate.", blocked_by: ["T008", "T009"], priority: "P1" }
+  - { task_id: "T014", description: "Implement provider-neutral send worker.", blocked_by: ["T003", "T009", "T013"], priority: "P1" }
+  - { task_id: "T015", description: "Implement authenticated provider delivery callbacks.", blocked_by: ["T003", "T009"], priority: "P1" }
+  - { task_id: "T016", description: "Implement durable 30-minute escalation monitor.", blocked_by: ["T009", "T011", "T015"], priority: "P1" }
+  - { task_id: "T023", description: "Connect selected authenticated carrier/TMS outcome adapter.", blocked_by: ["T004"], priority: "P1" }
+  - { task_id: "T024", description: "Persist deduplicated funnel, outcome, and cost events.", blocked_by: ["T009", "T014", "T015", "T023"], priority: "P1" }
+  - { task_id: "T025", description: "Calculate coverage-qualified holdout lift and incremental rescue cost.", blocked_by: ["T005", "T024"], priority: "P1" }
+  - { task_id: "T026", description: "Show truthful funnel and experiment metrics in ops.", blocked_by: ["T024", "T025"], priority: "P1" }
+  - { task_id: "T028", description: "Prioritize cases by SLA and recovery signals.", blocked_by: ["T016"], priority: "P1" }
+  - { task_id: "T029", description: "Render priority and suggestions with operator confirmation.", blocked_by: ["T028"], priority: "P1" }
+  - { task_id: "T030", description: "Add another approved channel only after primary-flow gates.", blocked_by: ["T034"], priority: "P3" }
+  - { task_id: "T031", description: "Add another carrier adapter with authoritative contract tests.", blocked_by: ["T004", "T034"], priority: "P3" }
+  - { task_id: "T032", description: "Add PostgreSQL integration tests for security and durable workflow paths.", blocked_by: ["T006", "T009", "T012", "T023"], priority: "P1" }
+  - { task_id: "T033", description: "Validate restart, multi-replica, provider, and 30-minute SLA behavior.", blocked_by: ["T011", "T016"], priority: "P1" }
+  - { task_id: "T034", description: "Run consented staging pilot and obtain explicit rollout approval.", blocked_by: ["T002", "T003", "T004", "T005", "T016", "T023", "T032", "T033"], priority: "P1" }
+
+untracked_changes: []
+
+traceability_chain:
+  - chain_id: "TRACE-REQ-003"
+    requirement: "REQ-003"
+    plan_phase: "Step-4"
+    plan_item: "4.1, 4.2"
+    tasks: ["T017", "T018", "T019"]
+    files: ["src/eval/evidence.ts", "src/eval/evaluation-service.ts", "src/app.ts", "src/web/customer-chat-page.ts", "src/ops/ops-service.ts", "src/web/ops-console-page.ts"]
+    status: "complete"
+  - chain_id: "TRACE-REQ-004"
+    requirement: "REQ-004"
+    plan_phase: "Step-5"
+    plan_item: "5.1, 5.2, 5.3"
+    tasks: ["T020", "T021", "T022"]
+    files: ["tests/fixtures/factual-qa-gold.jsonl", "src/eval/factual-qa-evaluator.ts", "scripts/evaluate-factual-qa.ts", "tests/factual-qa-evaluator.test.ts"]
+    status: "complete"
+  - chain_id: "TRACE-REQ-006"
+    requirement: "REQ-006"
+    plan_phase: "Step-7"
+    plan_item: "7.1, 7.3"
+    tasks: ["T027"]
+    files: ["src/ops/next-best-action.ts", "src/ops/ops-service.ts", "src/web/ops-console-page.ts"]
+    status: "partial"
+  - chain_id: "TRACE-REQ-014"
+    requirement: "REQ-014"
+    plan_phase: "Step-8"
+    plan_item: "8.3"
+    tasks: ["T035"]
+    files: ["src/demo/demo-sandbox.ts", "src/web/demo-sandbox-page.ts", "src/app.ts", "tests/demo-sandbox.test.ts"]
+    status: "complete"
+
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "The public /demo interface is a scripted synthetic sandbox; it does not test the live AI pipeline, TMS integration, or messaging delivery."
+    - "The 6 completed tasks cover evidence reporting and the factual Q&A evaluation starter workflow; they do not complete the production outreach/outcome program."
+    - "T001 migrations remain unapplied in staging; no authoritative outcome source is connected."
+  blocking_issues:
+    - "Production contact/consent, outbound provider, outcome source, operator identity, retention policy, and SLA/experiment definitions remain unresolved."
