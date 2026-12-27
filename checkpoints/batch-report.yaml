@@ -1,0 +1,152 @@
+batch_id: "B01"
+completed_tasks: ["T017", "T018", "T019", "T020", "T021", "T022"]
+blocked_tasks: []
+files_changed:
+  T017:
+    - file: "src/eval/evidence.ts"
+      change_type: "created"
+      description: "Typed allowlisted shipment evidence with safe missing-value handling and provenance."
+    - file: "src/eval/evaluation-service.ts"
+      change_type: "modified"
+      description: "Exposes source-attributed evidence for a conversation snapshot."
+    - file: "tests/evidence-card.test.ts"
+      change_type: "created"
+      description: "Covers source attribution, safe missing facts, and unsafe values."
+  T018:
+    - file: "src/app.ts"
+      change_type: "modified"
+      description: "Adds the customer evidence and report/review routes."
+    - file: "src/web/customer-chat-page.ts"
+      change_type: "modified"
+      description: "Displays evidence source and snapshot-check time separately."
+    - file: "src/ops/ops-service.ts"
+      change_type: "modified"
+      description: "Surfaces customer event reports for operator review."
+    - file: "src/web/ops-console-page.ts"
+      change_type: "modified"
+      description: "Displays report review state and next-best-action rationale."
+    - file: "tests/evidence-route.test.ts"
+      change_type: "created"
+      description: "Covers evidence route mounting and malformed identifiers."
+  T019:
+    - file: "src/eval/evaluation-service.ts"
+      change_type: "modified"
+      description: "Persists categorical event reports in the shipment timeline."
+    - file: "src/app.ts"
+      change_type: "modified"
+      description: "Adds authenticated operator review for event reports."
+  T020:
+    - file: "tests/fixtures/factual-qa-gold.jsonl"
+      change_type: "created"
+      description: "Adds twelve synthetic source-annotated English, Hindi, Hinglish, and Tamil cases."
+  T021:
+    - file: "src/eval/factual-qa-evaluator.ts"
+      change_type: "created"
+      description: "Scores correctness, unsupported claims, abstention, action success, language, and scenario slices."
+    - file: "scripts/evaluate-factual-qa.ts"
+      change_type: "created"
+      description: "Validates complete reviewed response sets and runs the evaluator CLI."
+    - file: "package.json"
+      change_type: "modified"
+      description: "Adds the factual Q&A evaluation command."
+  T022:
+    - file: "tests/factual-qa-evaluator.test.ts"
+      change_type: "created"
+      description: "Covers complete response sets, citations, abstention, scenario scoring, and release-gate behavior."
+    - file: "README.md"
+      change_type: "modified"
+      description: "Documents evidence behavior, scoring annotations, and the unsupported-claim release gate."
+    - file: "plan.md"
+      change_type: "modified"
+      description: "Marks completed evidence and Q&A evaluation tasks with their actual scope."
+upstream_artifacts_consumed:
+  T017:
+    - artifact: "plan.md"
+      used_for: "REQ-003 evidence provenance and unknown-value requirements."
+    - artifact: "checkpoints/spec-to-plan.yaml"
+      used_for: "REQ-003 traceability."
+  T020:
+    - artifact: "plan.md"
+      used_for: "REQ-004 multilingual Q&A and follow-up coverage."
+    - artifact: "checkpoints/plan-to-tasks.yaml"
+      used_for: "Task T020 scope."
+evidence_mapping:
+  T017:
+    - upstream: "plan.md#T017"
+      output: "src/eval/evidence.ts"
+      evidence: "tests/evidence-card.test.ts; npm test"
+  T018:
+    - upstream: "plan.md#T018"
+      output: "src/app.ts; src/web/customer-chat-page.ts"
+      evidence: "tests/evidence-route.test.ts; tests/evidence-card.test.ts; npm test"
+  T019:
+    - upstream: "plan.md#T019"
+      output: "src/eval/evaluation-service.ts; src/app.ts; src/ops/ops-service.ts"
+      evidence: "npm test; typecheck; build"
+  T020:
+    - upstream: "plan.md#T020"
+      output: "tests/fixtures/factual-qa-gold.jsonl"
+      evidence: "tests/factual-qa-evaluator.test.ts validates all 12 cases across four languages."
+  T021:
+    - upstream: "plan.md#T021"
+      output: "src/eval/factual-qa-evaluator.ts; scripts/evaluate-factual-qa.ts"
+      evidence: "npm run eval:factual-qa against complete pass/fail response fixtures."
+  T022:
+    - upstream: "plan.md#T022"
+      output: "tests/factual-qa-evaluator.test.ts; scripts/evaluate-factual-qa.ts"
+      evidence: "Unsupported-claim fixture returned nonzero; clean fixture passed."
+traceability:
+  - requirement: "REQ-003"
+    plan_item: "4.1, 4.2"
+    task: "T017, T018, T019"
+    files: ["src/eval/evidence.ts", "src/eval/evaluation-service.ts", "src/app.ts", "src/web/customer-chat-page.ts", "src/ops/ops-service.ts", "src/web/ops-console-page.ts"]
+    status: "completed"
+  - requirement: "REQ-004"
+    plan_item: "5.1, 5.2, 5.3"
+    task: "T020, T021, T022"
+    files: ["tests/fixtures/factual-qa-gold.jsonl", "src/eval/factual-qa-evaluator.ts", "scripts/evaluate-factual-qa.ts", "tests/factual-qa-evaluator.test.ts"]
+    status: "completed"
+protocol_violation: false
+errors: []
+warnings:
+  - severity: "HIGH"
+    message: "Production outreach, the 30-minute escalation path, authoritative carrier/TMS outcome connection, individual operator identity, tenant isolation, approved retention, and shared worker coordination remain gated on provider contracts and owner decisions."
+  - severity: "MEDIUM"
+    message: "Q&A CLI validation used generated synthetic reviewer annotations; its scores are not an evaluation of a live model."
+test_results:
+  T017:
+    command: "npm test"
+    passed: 81
+    failed: 0
+    skipped: 0
+    failures: []
+  T018:
+    command: "npm test"
+    passed: 81
+    failed: 0
+    skipped: 0
+    failures: []
+  T019:
+    command: "npm test"
+    passed: 81
+    failed: 0
+    skipped: 0
+    failures: []
+  T020:
+    command: "npm test"
+    passed: 81
+    failed: 0
+    skipped: 0
+    failures: []
+  T021:
+    command: "npm run eval:factual-qa -- <reviewed-responses.jsonl>"
+    passed: 12
+    failed: 0
+    skipped: 0
+    failures: []
+  T022:
+    command: "npm test; npm run typecheck; npm run build; factual Q&A CLI pass/fail gate checks"
+    passed: 81
+    failed: 0
+    skipped: 0
+    failures: []
