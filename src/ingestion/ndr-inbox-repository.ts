@@ -2,18 +2,21 @@ import { eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type * as schema from "../db/schema.js";
 import { ndrInbox, shipmentTimelineEvents } from "../db/schema.js";
-import type { NdrInboxRecord } from "./types.js";
+import { drawPilotCohort, type NdrInboxRecord } from "./types.js";
 
 type Database = NodePgDatabase<typeof schema>;
 
 export class NdrInboxRepository {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly cohortPicker: () => "CONTROL" | "TREATMENT" = drawPilotCohort
+  ) {}
 
   async upsert(record: NdrInboxRecord, source: "WEBHOOK" | "POLL"): Promise<void> {
     await this.db.transaction(async (transaction) => {
       await transaction.insert(ndrInbox).values({
         id: crypto.randomUUID(), awb: record.awb, ndrId: record.ndrId, brand: record.brand,
-        reasonCode: record.reasonCode, attemptedAt: record.attemptedAt, source
+        reasonCode: record.reasonCode, attemptedAt: record.attemptedAt, source, cohort: this.cohortPicker()
       }).onConflictDoUpdate({
         target: ndrInbox.awb,
         set: { ndrId: record.ndrId, brand: record.brand, reasonCode: record.reasonCode, attemptedAt: record.attemptedAt, source, updatedAt: new Date() }
