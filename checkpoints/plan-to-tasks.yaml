@@ -1,0 +1,258 @@
+metadata:
+  generated: "2026-12-27"
+  source_plan: "plan.md"
+  target_tasks: "plan.md (inline task breakdown)"
+
+summary:
+  total_plan_items: 28
+  covered_plan_items: 28
+  missing_plan_items: 0
+  coverage_percentage: 100.0
+  total_tasks_generated: 35
+  orphan_tasks: 0
+
+phases:
+  - phase_id: "Step-1"
+    phase_name: "Close current foundation and resolve integration contracts"
+    items:
+      - item_id: "1.1"
+        description: "Validate and deploy the pending outcome/cohort foundation."
+        tasks: [{ task_id: "T001", description: "Validate current worktree, migrations, and staging baseline." }]
+      - item_id: "1.2"
+        description: "Identify the verified contact and consent source."
+        tasks: [{ task_id: "T002", description: "Document contact/consent provider and redacted contract." }]
+      - item_id: "1.3"
+        description: "Select production outbound provider and approved sender."
+        tasks: [{ task_id: "T003", description: "Document provider, sender, templates, callbacks, and statuses." }]
+      - item_id: "1.4"
+        description: "Identify authoritative carrier/TMS final outcomes."
+        tasks: [{ task_id: "T004", description: "Document authoritative outcome source and event contract." }]
+      - item_id: "1.5"
+        description: "Approve operational and privacy definitions."
+        tasks: [{ task_id: "T005", description: "Approve SLA, metrics, experiment, cost, identity, consent, and retention decisions." }]
+  - phase_id: "Step-2"
+    phase_name: "Tenant, consent, durable processing, privacy, and recovery"
+    items:
+      - item_id: "2.1"
+        description: "Add operator identity and tenant isolation."
+        tasks:
+          - { task_id: "T006", description: "Implement selected identity provider and tenant-aware records/migrations." }
+          - { task_id: "T007", description: "Test tenant-scoped ops authorization and data access." }
+      - item_id: "2.2"
+        description: "Persist and validate verified contacts and consent."
+        tasks: [{ task_id: "T008", description: "Implement contact/consent repository and fail-closed validation." }]
+      - item_id: "2.3"
+        description: "Create durable outreach outbox and status model."
+        tasks: [{ task_id: "T009", description: "Implement idempotent outbox with provider status transitions." }]
+      - item_id: "2.4"
+        description: "Protect sensitive data and implement approved retention."
+        tasks: [{ task_id: "T010", description: "Implement encrypted/minimized storage and retention purge." }]
+      - item_id: "2.5"
+        description: "Coordinate queue workers and rate limits across replicas."
+        tasks: [{ task_id: "T011", description: "Implement durable worker leases and shared rate limiting." }]
+      - item_id: "2.6"
+        description: "Recover and alert on failed opt-out synchronization."
+        tasks: [{ task_id: "T012", description: "Implement same-key retry/reconciliation and operator alerting." }]
+  - phase_id: "Step-3"
+    phase_name: "Automatic eligible outreach and 30-minute escalation"
+    items:
+      - item_id: "3.1"
+        description: "Enforce eligibility and enqueue treatment outreach."
+        tasks: [{ task_id: "T013", description: "Implement verified-contact, active-consent, cohort, and opt-out eligibility gate." }]
+      - item_id: "3.2"
+        description: "Send through selected provider and persist real delivery callbacks."
+        tasks:
+          - { task_id: "T014", description: "Implement provider-neutral idempotent send worker." }
+          - { task_id: "T015", description: "Implement authenticated, deduplicated provider status callbacks." }
+      - item_id: "3.3"
+        description: "Enforce the SLA and escalate failures/timeouts."
+        tasks: [{ task_id: "T016", description: "Implement deadline monitor and operator escalation." }]
+  - phase_id: "Step-4"
+    phase_name: "Evidence-first answers and customer disputes"
+    items:
+      - item_id: "4.1"
+        description: "Define source-attributed shipment facts."
+        tasks: [{ task_id: "T017", description: "Implement typed evidence facts and source provenance." }]
+      - item_id: "4.2"
+        description: "Present evidence and route disputed/missing event reports."
+        tasks:
+          - { task_id: "T018", description: "Render source-attributed evidence in chat and ops." }
+          - { task_id: "T019", description: "Persist customer disputes and operator review status." }
+  - phase_id: "Step-5"
+    phase_name: "Focused multilingual factual Q&A evaluation"
+    items:
+      - item_id: "5.1"
+        description: "Create source-annotated multilingual factual Q&A gold set."
+        tasks: [{ task_id: "T020", description: "Create PII-free gold fixtures for four languages and follow-ups." }]
+      - item_id: "5.2"
+        description: "Score factuality, unsupported claims, abstention, and actions separately."
+        tasks: [{ task_id: "T021", description: "Implement separated Q&A and action scorer." }]
+      - item_id: "5.3"
+        description: "Gate releases on the Q&A regression results."
+        tasks: [{ task_id: "T022", description: "Add evidence and abstention regression tests and release gate." }]
+  - phase_id: "Step-6"
+    phase_name: "Authoritative outcome integration and recovery experiment"
+    items:
+      - item_id: "6.1"
+        description: "Connect authoritative terminal shipment outcomes."
+        tasks: [{ task_id: "T023", description: "Implement selected authenticated carrier/TMS outcome adapter." }]
+      - item_id: "6.2"
+        description: "Persist actual funnel and cost events and calculate the experiment."
+        tasks:
+          - { task_id: "T024", description: "Persist deduplicated outreach, response, action, outcome, and cost events." }
+          - { task_id: "T025", description: "Calculate coverage-qualified holdout lift and cost per incremental rescue." }
+      - item_id: "6.3"
+        description: "Report truthful funnel and experiment metrics."
+        tasks: [{ task_id: "T026", description: "Update ops metrics API and dashboard." }]
+  - phase_id: "Step-7"
+    phase_name: "Explainable operator recommendations and prioritization"
+    items:
+      - item_id: "7.1"
+        description: "Implement deterministic next-best-action rules."
+        tasks: [{ task_id: "T027", description: "Map reason/evidence/intent/outcomes to recommendation and explanation." }]
+      - item_id: "7.2"
+        description: "Prioritize cases by SLA and recovery signals."
+        tasks: [{ task_id: "T028", description: "Implement deterministic priority score and ordering." }]
+      - item_id: "7.3"
+        description: "Show suggestions while preserving operator control."
+        tasks: [{ task_id: "T029", description: "Render recommendation and rationale with explicit operator confirmation." }]
+  - phase_id: "Step-8"
+    phase_name: "Gated expansion and production release"
+    items:
+      - item_id: "8.1"
+        description: "Add channels/carriers only after the core flow passes."
+        tasks:
+          - { task_id: "T030", description: "Add the next approved channel adapter after its release gate." }
+          - { task_id: "T031", description: "Add additional carrier adapter with authoritative contract tests." }
+      - item_id: "8.2"
+        description: "Verify security, durable processing, and staged rollout."
+        tasks:
+          - { task_id: "T032", description: "Add PostgreSQL integration tests for tenant, consent, outbox, opt-out, and outcome flows." }
+          - { task_id: "T033", description: "Validate restart, multi-replica, rate-limit, callback, and SLA behavior." }
+          - { task_id: "T034", description: "Run consented staging pilot and obtain explicit production rollout approval." }
+      - item_id: "8.3"
+        description: "Provide public reviewer access through a separate synthetic sandbox."
+        tasks: [{ task_id: "T035", description: "Add a resettable in-memory demo and keep real ops authenticated." }]
+
+missing_plan_items: []
+orphan_tasks: []
+
+upstream_trace:
+  - plan_item: "1.1"
+    source_requirements: ["REQ-005", "REQ-013"]
+    tasks: ["T001"]
+    full_trace: "REQ-005,REQ-013 → Step-1.1 → T001"
+  - plan_item: "1.2"
+    source_requirements: ["REQ-001"]
+    tasks: ["T002"]
+    full_trace: "REQ-001 → Step-1.2 → T002"
+  - plan_item: "1.3"
+    source_requirements: ["REQ-002", "REQ-008"]
+    tasks: ["T003"]
+    full_trace: "REQ-002,REQ-008 → Step-1.3 → T003"
+  - plan_item: "1.4"
+    source_requirements: ["REQ-013"]
+    tasks: ["T004"]
+    full_trace: "REQ-013 → Step-1.4 → T004"
+  - plan_item: "1.5"
+    source_requirements: ["REQ-001", "REQ-002", "REQ-005", "REQ-010"]
+    tasks: ["T005"]
+    full_trace: "REQ-001,REQ-002,REQ-005,REQ-010 → Step-1.5 → T005"
+  - plan_item: "2.1"
+    source_requirements: ["REQ-009"]
+    tasks: ["T006", "T007"]
+    full_trace: "REQ-009 → Step-2.1 → T006,T007"
+  - plan_item: "2.2"
+    source_requirements: ["REQ-001", "REQ-010"]
+    tasks: ["T008"]
+    full_trace: "REQ-001,REQ-010 → Step-2.2 → T008"
+  - plan_item: "2.3"
+    source_requirements: ["REQ-002", "REQ-012"]
+    tasks: ["T009"]
+    full_trace: "REQ-002,REQ-012 → Step-2.3 → T009"
+  - plan_item: "2.4"
+    source_requirements: ["REQ-010"]
+    tasks: ["T010"]
+    full_trace: "REQ-010 → Step-2.4 → T010"
+  - plan_item: "2.5"
+    source_requirements: ["REQ-002", "REQ-011"]
+    tasks: ["T011"]
+    full_trace: "REQ-002,REQ-011 → Step-2.5 → T011"
+  - plan_item: "2.6"
+    source_requirements: ["REQ-012"]
+    tasks: ["T012"]
+    full_trace: "REQ-012 → Step-2.6 → T012"
+  - plan_item: "3.1"
+    source_requirements: ["REQ-001", "REQ-002", "REQ-008"]
+    tasks: ["T013"]
+    full_trace: "REQ-001,REQ-002,REQ-008 → Step-3.1 → T013"
+  - plan_item: "3.2"
+    source_requirements: ["REQ-002"]
+    tasks: ["T014", "T015"]
+    full_trace: "REQ-002 → Step-3.2 → T014,T015"
+  - plan_item: "3.3"
+    source_requirements: ["REQ-002", "REQ-007"]
+    tasks: ["T016"]
+    full_trace: "REQ-002,REQ-007 → Step-3.3 → T016"
+  - plan_item: "4.1"
+    source_requirements: ["REQ-003"]
+    tasks: ["T017"]
+    full_trace: "REQ-003 → Step-4.1 → T017"
+  - plan_item: "4.2"
+    source_requirements: ["REQ-003", "REQ-007"]
+    tasks: ["T018", "T019"]
+    full_trace: "REQ-003,REQ-007 → Step-4.2 → T018,T019"
+  - plan_item: "5.1"
+    source_requirements: ["REQ-004"]
+    tasks: ["T020"]
+    full_trace: "REQ-004 → Step-5.1 → T020"
+  - plan_item: "5.2"
+    source_requirements: ["REQ-004"]
+    tasks: ["T021"]
+    full_trace: "REQ-004 → Step-5.2 → T021"
+  - plan_item: "5.3"
+    source_requirements: ["REQ-004"]
+    tasks: ["T022"]
+    full_trace: "REQ-004 → Step-5.3 → T022"
+  - plan_item: "6.1"
+    source_requirements: ["REQ-013"]
+    tasks: ["T023"]
+    full_trace: "REQ-013 → Step-6.1 → T023"
+  - plan_item: "6.2"
+    source_requirements: ["REQ-005", "REQ-013"]
+    tasks: ["T024", "T025"]
+    full_trace: "REQ-005,REQ-013 → Step-6.2 → T024,T025"
+  - plan_item: "6.3"
+    source_requirements: ["REQ-005", "REQ-013"]
+    tasks: ["T026"]
+    full_trace: "REQ-005,REQ-013 → Step-6.3 → T026"
+  - plan_item: "7.1"
+    source_requirements: ["REQ-006"]
+    tasks: ["T027"]
+    full_trace: "REQ-006 → Step-7.1 → T027"
+  - plan_item: "7.2"
+    source_requirements: ["REQ-007"]
+    tasks: ["T028"]
+    full_trace: "REQ-007 → Step-7.2 → T028"
+  - plan_item: "7.3"
+    source_requirements: ["REQ-006", "REQ-007"]
+    tasks: ["T029"]
+    full_trace: "REQ-006,REQ-007 → Step-7.3 → T029"
+  - plan_item: "8.1"
+    source_requirements: ["REQ-008"]
+    tasks: ["T030", "T031"]
+    full_trace: "REQ-008 → Step-8.1 → T030,T031"
+  - plan_item: "8.2"
+    source_requirements: ["REQ-008", "REQ-009", "REQ-010", "REQ-011", "REQ-012", "REQ-013"]
+    tasks: ["T032", "T033", "T034"]
+    full_trace: "REQ-008,REQ-009,REQ-010,REQ-011,REQ-012,REQ-013 → Step-8.2 → T032,T033,T034"
+  - plan_item: "8.3"
+    source_requirements: ["REQ-014"]
+    tasks: ["T035"]
+    full_trace: "REQ-014 → Step-8.3 → T035"
+
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "Provider-specific implementation tasks are gated on completing Step 1 discovery and approvals."
