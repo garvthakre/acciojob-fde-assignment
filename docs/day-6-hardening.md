@@ -159,12 +159,14 @@ Ran the exact Hinglish transcript against live Groq (`qwen/qwen3.8-27b`) with sy
 
 ## Remaining production & deployment gaps
 
-Recorded honestly so nothing is assumed complete:
+Status updated after the Twilio WhatsApp Sandbox demo was exercised and the pilot-measurement foundation was added:
 
-1. **Deployment & public HTTPS URL:** No cloud deployment config exists yet; production deployment requires a single-instance container + managed PostgreSQL + migrations `0005_loving_exiles.sql` and `0006_easy_boomerang.sql` + `TMS_BASE_URL=https://d2fx6o52qv8n2b.cloudfront.net` + `GROQ_API_KEY` + real 32-byte `ACTION_ENCRYPTION_KEY` + `OPS_AUTH_TOKEN` (+ `TMS_SYNC_API_KEY`, `TMS_WEBHOOK_SECRET`, `PUBLIC_BASE_URL` for live polling/webhooks).
-2. **Distributed rate limiter & multi-instance workers:** Current TMS and per-IP limiters and `setInterval` workers are single-process only.
-3. **Hard `FAILED` `OPT_OUT` retry/alerting:** `OPT_OUT_SYNC_FAILED` is logged in the timeline, but non-retryable failures still need human alert/action.
-4. **Message & draft encryption at rest + TTL:** `encryptedTmsKey` is AES-256-GCM encrypted, while `messages.text`, `address_draft`, and `pending_outcome` remain plaintext in PostgreSQL, with no automated retention/purge job yet.
-5. **PostgreSQL + TMS-double integration tests:** Unit tests, route-security tests, CI typecheck/build/test, and the 300/300 offline orchestrator replay pass; automated Postgres-backed DB integration tests remain pending.
-6. **Commit & restart:** Uncommitted changes and migrations `0005` + `0006` must be committed, rebuilt, and applied to the running DB before live re-testing.
-7. **Optional channel demo:** Telegram bot adapter is planned *after* initial production deployment (reusing `evaluation.start` / `evaluation.receive` with zero duplicate business logic).
+1. **Customer contact and consent source:** TMS NDR events still do not provide a verified customer number and recorded channel-specific opt-in. The Twilio flow remains a single test-recipient sandbox; automated customer messaging stays disabled.
+2. **Production outbound messaging:** There is no customer outreach outbox, provider-delivery callback persistence, or tested retry policy for real recipient traffic. The current inbound sandbox demo is not evidence that proactive outreach works.
+3. **Authoritative outcomes:** `POST /api/webhooks/shipment-outcome` accepts authenticated, idempotent terminal `DELIVERED`/`RTO` events matched to an ingested AWB/NDR ID. No carrier/TMS outcome source is connected, so the pilot dashboard has no actual outcome evidence until one is integrated.
+4. **Pilot execution:** New ingested NDRs are assigned 90% treatment / 10% control; historical rows are explicitly excluded. Control cases are blocked from automated chat through app start paths and marked for existing desk handling. The treatment path is still operator-started, not proactive; no treatment/control conclusion is valid before real workflows run and outcomes arrive.
+5. **Distributed operations:** TMS/per-IP rate limiting and interval workers remain process-local. Keep one replica until shared locking, rate limiting, and durable queue semantics are implemented.
+6. **Identity and tenant boundaries:** Ops still uses a shared token rather than individual operator identities/roles, and the current data model is not fully tenant-scoped.
+7. **Data protection and retention:** TMS keys are encrypted, but conversation message text and some draft fields remain plaintext at rest; a retention policy and purge workflow are not implemented.
+8. **Operational recovery and integration tests:** Failed opt-out writes still need a clear retry/alert path, and automated PostgreSQL-backed integration tests remain outstanding.
+9. **Live deployment verification:** The sandbox exchange confirms a live inbound Twilio path at the time tested. Apply migrations after updates and verify the deployed commit, readiness, and migration state.
