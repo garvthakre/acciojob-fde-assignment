@@ -20,9 +20,9 @@ const app = createApp({
   twilioAuthToken: environment.TWILIO_AUTH_TOKEN,
   twilioTestRecipient: environment.TWILIO_TEST_RECIPIENT,
   twilioSenderAddress: environment.TWILIO_SENDER_ADDRESS,
+  deliveryOutcomeWebhookSecret: environment.DELIVERY_OUTCOME_WEBHOOK_SECRET,
   publicBaseUrl: environment.PUBLIC_BASE_URL,
-  pollIntervalMs: environment.NDR_POLL_INTERVAL_MS,
-  automationCaseCostInr: environment.AUTOMATION_CASE_COST_INR
+  pollIntervalMs: environment.NDR_POLL_INTERVAL_MS
 });
 
 await app.listen({ host: "0.0.0.0", port: environment.PORT });
