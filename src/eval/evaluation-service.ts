@@ -8,13 +8,14 @@ import { messageFor } from "../conversations/copy.js";
 import { DrizzleConversationRepository } from "../conversations/drizzle-conversation-repository.js";
 import { ConversationOrchestrator } from "../conversations/orchestrator.js";
 import type { ConversationLanguage, NdrReason } from "../conversations/types.js";
-import { conversations, shipmentTimelineEvents } from "../db/schema.js";
+import { conversations, ndrInbox, shipmentTimelineEvents } from "../db/schema.js";
 import type { ReturnTypeCreateDatabase } from "../db/types.js";
 import { SecretBox } from "../security/secret-box.js";
 import { TmsClient } from "../tms/tms-client.js";
 import type { NdrEvent, PaginatedNdrResponse } from "../tms/types.js";
 import { ReminderRepository } from "../reminders/reminder-repository.js";
 import { ReminderWorker } from "../reminders/reminder-worker.js";
+import { buildShipmentEvidence } from "./evidence.js";
 
 const reasons = new Set<NdrReason>(["CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY"]);
 
@@ -36,6 +37,15 @@ export class EvaluationService {
   }
 
   async start(awb: string, tmsApiKey: string) {
+    const [inboxRecord] = await this.database.db
+      .select({ cohort: ndrInbox.cohort })
+      .from(ndrInbox)
+      .where(eq(ndrInbox.awb, awb))
+      .limit(1);
+    if (inboxRecord?.cohort === "CONTROL") {
+      throw new Error("Control-cohort shipment requires the existing desk workflow");
+    }
+
     const client = this.clientFor(tmsApiKey);
     const event = allEvents(await client.getNdrByAwb(awb)).find((candidate) => candidate.awb === awb);
     if (!event) throw new Error("No NDR found for AWB");
@@ -67,6 +77,45 @@ export class EvaluationService {
     const conversation = await this.conversations.get(conversationId);
     if (!conversation) throw new Error("Conversation not found");
     return this.conversations.listMessages(conversationId);
+  }
+
+  async shipmentEvidence(conversationId: string) {
+    const conversation = await this.conversations.get(conversationId);
+    if (!conversation) return null;
+    return buildShipmentEvidence({
+      source: null,
+      reasonCode: conversation.reason,
+      attemptedAt: conversation.attemptedAt,
+      sourceCheckedAt: conversation.createdAt,
+      productName: conversation.productName
+    });
+  }
+
+  async reportEvidenceIssue(
+    conversationId: string,
+    report: { factId: "ndr.attempted_at" | "ndr.reason" | "ndr.product" | "courier_event"; reportType: "INCORRECT" | "MISSING" }
+  ): Promise<boolean> {
+    const conversation = await this.conversations.get(conversationId);
+    if (!conversation) return false;
+    const [ndr] = await this.database.db
+      .select({ ndrId: ndrInbox.ndrId })
+      .from(ndrInbox)
+      .where(eq(ndrInbox.awb, conversation.awb))
+      .limit(1);
+    await this.database.db.insert(shipmentTimelineEvents).values({
+      id: randomUUID(),
+      awb: conversation.awb,
+      eventType: "CUSTOMER_REPORTED_NDR_ISSUE",
+      metadata: {
+        conversationId,
+        factId: report.factId,
+        reportType: report.reportType,
+        reviewStatus: "PENDING",
+        ...(ndr ? { ndrId: ndr.ndrId } : {})
+      },
+      createdAt: new Date()
+    });
+    return true;
   }
 
   async getStatus(conversationId: string): Promise<{ awb: string; state: string } | null> {
