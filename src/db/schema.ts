@@ -1,4 +1,5 @@
-import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, varchar, check } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const conversations = pgTable("conversations", {
   id: uuid("id").primaryKey(),
@@ -74,9 +75,30 @@ export const ndrInbox = pgTable("ndr_inbox", {
   reasonCode: varchar("reason_code", { length: 64 }).notNull(),
   attemptedAt: timestamp("attempted_at", { withTimezone: true }).notNull(),
   source: varchar("source", { length: 16 }).notNull(),
+  cohort: varchar("cohort", { length: 16 }).notNull().default("HISTORICAL"),
   receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
-}, (table) => [uniqueIndex("ndr_inbox_awb_idx").on(table.awb), index("ndr_inbox_received_idx").on(table.receivedAt)]);
+}, (table) => [
+  uniqueIndex("ndr_inbox_awb_idx").on(table.awb),
+  index("ndr_inbox_received_idx").on(table.receivedAt),
+  check("ndr_inbox_cohort_check", sql`${table.cohort} in ('CONTROL', 'TREATMENT', 'HISTORICAL')`)
+]);
+
+export const shipmentOutcomes = pgTable("shipment_outcomes", {
+  id: uuid("id").primaryKey(),
+  sourceEventId: varchar("source_event_id", { length: 128 }).notNull(),
+  awb: varchar("awb", { length: 64 }).notNull(),
+  ndrId: varchar("ndr_id", { length: 64 }).notNull(),
+  cohort: varchar("cohort", { length: 16 }).notNull(),
+  outcome: varchar("outcome", { length: 16 }).notNull(),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow()
+}, (table) => [
+  uniqueIndex("shipment_outcomes_source_event_idx").on(table.sourceEventId),
+  index("shipment_outcomes_ndr_idx").on(table.awb, table.ndrId, table.occurredAt),
+  check("shipment_outcomes_cohort_check", sql`${table.cohort} in ('CONTROL', 'TREATMENT', 'HISTORICAL')`),
+  check("shipment_outcomes_outcome_check", sql`${table.outcome} in ('DELIVERED', 'RTO')`)
+]);
 
 /** Maps Telegram private chats to durable conversations (no TMS keys stored here). */
 export const telegramChatLinks = pgTable("telegram_chat_links", {
