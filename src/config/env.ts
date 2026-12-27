@@ -33,9 +33,9 @@ const environmentSchema = z.object({
   TWILIO_AUTH_TOKEN: optionalString(1),
   TWILIO_TEST_RECIPIENT: optionalString(1),
   TWILIO_SENDER_ADDRESS: optionalString(1),
+  DELIVERY_OUTCOME_WEBHOOK_SECRET: optionalString(16),
   PUBLIC_BASE_URL: optionalUrl,
   NDR_POLL_INTERVAL_MS: z.coerce.number().int().min(60_000).default(120_000),
-  AUTOMATION_CASE_COST_INR: z.coerce.number().min(0).default(1.5)
 }).superRefine((env, context) => {
   const decodedKey = Buffer.from(env.ACTION_ENCRYPTION_KEY, "base64");
   if (decodedKey.length !== 32) {
