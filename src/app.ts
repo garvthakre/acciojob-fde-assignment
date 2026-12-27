@@ -11,13 +11,17 @@ import { DrizzleTelegramLinkRepository } from "./channels/telegram-link-reposito
 import { TwilioDemoService } from "./channels/twilio-demo-service.js";
 import { DrizzleTwilioDemoLinkRepository } from "./channels/twilio-demo-link-repository.js";
 import { validateTwilioWebhook } from "./channels/twilio-messaging.js";
+import { OutcomeEventConflictError, OutcomeNdrNotFoundError, OutcomeRepository } from "./outcomes/outcome-repository.js";
+import { shipmentOutcomeEventSchema } from "./outcomes/types.js";
 import { NdrIngestionService } from "./ingestion/ndr-ingestion-service.js";
 import { NdrInboxRepository } from "./ingestion/ndr-inbox-repository.js";
 import { InMemoryIpRateLimiter, securityHeaders, verifyOpsAuth, verifyWebhookSecret } from "./security/http-security.js";
 import { TmsClient } from "./tms/tms-client.js";
 import { customerChatPage } from "./web/customer-chat-page.js";
+import { demoSandboxPage } from "./web/demo-sandbox-page.js";
 import { opsConsolePage } from "./web/ops-console-page.js";
 import { OpsService } from "./ops/ops-service.js";
+import { DemoSandbox } from "./demo/demo-sandbox.js";
 
 type AppOptions = {
   nodeEnv?: "development" | "test" | "production";
@@ -25,17 +29,28 @@ type AppOptions = {
   syncApiKey?: string; webhookSecret?: string; opsAuthToken?: string;
   telegramBotToken?: string; telegramWebhookSecret?: string; telegramEnableDemo?: boolean;
   twilioDemoEnabled?: boolean; twilioAuthToken?: string; twilioTestRecipient?: string; twilioSenderAddress?: string;
+  deliveryOutcomeWebhookSecret?: string;
   publicBaseUrl?: string; pollIntervalMs?: number;
-  automationCaseCostInr?: number;
 };
 
 const createConversationBody = z.object({ awb: z.string().min(1), tms_api_key: z.string().min(1) });
 const sendMessageBody = z.object({ text: z.string().min(1).max(4_000) });
 const conversationParams = z.object({ id: z.string().uuid() });
+const evidenceReportParams = z.object({ id: z.string().uuid(), reportId: z.string().uuid() });
 const awbParams = z.object({ awb: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/) });
+const evidenceReportBody = z.object({
+  fact_id: z.enum(["ndr.attempted_at", "ndr.reason", "ndr.product", "courier_event"]),
+  report_type: z.enum(["INCORRECT", "MISSING"])
+}).strict();
+const demoCaseParams = z.object({ id: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/) });
+const demoMessageBody = z.object({ text: z.string().trim().min(1).max(500) }).strict();
 const opsResolveBody = z.object({ resolution: z.enum(["RESOLVED", "CLOSED_POLITELY"]).default("RESOLVED") });
 const opsFilters = z.object({ status: z.string().optional(), owner: z.string().optional(), reason: z.string().optional(), search: z.string().max(64).optional() });
-const safeStartErrors = new Set(["No NDR found for AWB", "Unsupported NDR reason"]);
+const safeStartErrors = new Set([
+  "No NDR found for AWB",
+  "Unsupported NDR reason",
+  "Control-cohort shipment requires the existing desk workflow"
+]);
 const safeMessageErrors = new Set(["Conversation not found"]);
 
 export function createApp(options: AppOptions) {
@@ -54,7 +69,11 @@ export function createApp(options: AppOptions) {
         "req.body.address",
         "req.body.From",
         "req.body.To",
-        "req.body.Body"
+        "req.body.Body",
+        "req.body.awb",
+        "req.body.ndr_id",
+        "req.body.source_event_id",
+        'req.headers["x-delivery-outcome-secret"]'
       ]
     }
   });
@@ -69,13 +88,15 @@ export function createApp(options: AppOptions) {
     TELEGRAM_ENABLE_DEMO: options.telegramEnableDemo ?? false,
     TWILIO_DEMO_ENABLED: options.twilioDemoEnabled ?? false, TWILIO_AUTH_TOKEN: options.twilioAuthToken,
     TWILIO_TEST_RECIPIENT: options.twilioTestRecipient, TWILIO_SENDER_ADDRESS: options.twilioSenderAddress,
+    DELIVERY_OUTCOME_WEBHOOK_SECRET: options.deliveryOutcomeWebhookSecret,
     PUBLIC_BASE_URL: options.publicBaseUrl, NDR_POLL_INTERVAL_MS: options.pollIntervalMs ?? 120_000,
-    AUTOMATION_CASE_COST_INR: options.automationCaseCostInr ?? 1.5
   }));
   const publicLimiter = new InMemoryIpRateLimiter(120, 60_000);
   const webhookLimiter = new InMemoryIpRateLimiter(60, 60_000);
   const opsLimiter = new InMemoryIpRateLimiter(120, 60_000);
   const telegramLimiter = new InMemoryIpRateLimiter(120, 60_000);
+  const evidenceReportLimiter = new InMemoryIpRateLimiter(5, 60_000);
+  const demoLimiter = new InMemoryIpRateLimiter(60, 60_000);
 
   const checkRateLimit = (request: FastifyRequest, reply: FastifyReply, limiter: InMemoryIpRateLimiter): boolean => {
     const result = limiter.allow(request.ip || "unknown");
@@ -102,15 +123,20 @@ export function createApp(options: AppOptions) {
     return true;
   };
 
-  app.addHook("onSend", async (_request, reply, payload) => {
+  app.addHook("onSend", async (request, reply, payload) => {
     for (const [header, value] of Object.entries(securityHeaders)) reply.header(header, value);
+    if (request.url === "/demo" || request.url.startsWith("/api/demo/")) {
+      reply.header("Cache-Control", "no-store");
+    }
     return payload;
   });
   const syncClient = options.syncApiKey
     ? new TmsClient({ baseUrl: options.tmsBaseUrl, apiKey: options.syncApiKey, defaultPriority: "background" })
     : undefined;
   const ingestion = new NdrIngestionService(new NdrInboxRepository(database.db), syncClient);
-  const ops = new OpsService(database.db, options.automationCaseCostInr ?? 1.5);
+  const ops = new OpsService(database.db);
+  const demo = new DemoSandbox();
+  const outcomeRepository = new OutcomeRepository(database.db);
   const telegramClient = options.telegramBotToken ? new TelegramClient(options.telegramBotToken) : undefined;
   const telegramBot = telegramClient
     ? new TelegramBotService(new DrizzleTelegramLinkRepository(database.db), evaluation, telegramClient, {
@@ -188,6 +214,60 @@ export function createApp(options: AppOptions) {
     if (!requireOpsAccess(request, reply)) return;
     return reply.type("text/html").send(opsConsolePage());
   });
+  app.get("/demo", async (_request, reply) => reply.type("text/html").send(demoSandboxPage()));
+  app.get("/api/demo/state", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    return demo.state();
+  });
+  app.get("/api/demo/cases/:id", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    const params = demoCaseParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid demo case ID" });
+    const demoCase = demo.getCase(params.data.id);
+    return demoCase ? { case: demoCase } : reply.code(404).send({ error: "Demo case not found" });
+  });
+  app.post("/api/demo/cases/:id/takeover", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    const params = demoCaseParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid demo case ID" });
+    const result = demo.takeOver(params.data.id);
+    if (result.kind === "not_found") return reply.code(404).send({ error: "Demo case not found" });
+    if (result.kind === "conflict") return reply.code(409).send({ error: result.message });
+    return { case: result.case };
+  });
+  app.post("/api/demo/cases/:id/messages", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    const params = demoCaseParams.safeParse(request.params);
+    const body = demoMessageBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "Invalid demo message" });
+    const result = demo.sendOperatorMessage(params.data.id, body.data.text);
+    if (result.kind === "not_found") return reply.code(404).send({ error: "Demo case not found" });
+    if (result.kind === "conflict") return reply.code(409).send({ error: result.message });
+    return { case: result.case };
+  });
+  app.post("/api/demo/cases/:id/customer-messages", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    const params = demoCaseParams.safeParse(request.params);
+    const body = demoMessageBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "Invalid demo message" });
+    const result = demo.receiveCustomerMessage(params.data.id, body.data.text);
+    if (result.kind === "not_found") return reply.code(404).send({ error: "Demo case not found" });
+    if (result.kind === "conflict") return reply.code(409).send({ error: result.message });
+    return { case: result.case };
+  });
+  app.post("/api/demo/cases/:id/resolve", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    const params = demoCaseParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid demo case ID" });
+    const result = demo.resolve(params.data.id);
+    if (result.kind === "not_found") return reply.code(404).send({ error: "Demo case not found" });
+    if (result.kind === "conflict") return reply.code(409).send({ error: result.message });
+    return { case: result.case };
+  });
+  app.post("/api/demo/reset", async (request, reply) => {
+    if (!checkRateLimit(request, reply, demoLimiter)) return;
+    return demo.reset();
+  });
   app.get("/api/ops/cases", async (request, reply) => {
     if (!requireOpsAccess(request, reply)) return;
     const filters = opsFilters.safeParse(request.query);
@@ -200,6 +280,18 @@ export function createApp(options: AppOptions) {
     if (!params.success) return reply.code(400).send({ error: "Invalid case ID" });
     const result = await ops.getCase(params.data.id);
     return result ? result : reply.code(404).send({ error: "Case not found" });
+  });
+  app.post("/api/ops/cases/:id/evidence-reports/:reportId/review", async (request, reply) => {
+    if (!requireOpsAccess(request, reply)) return;
+    const params = evidenceReportParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid evidence report ID" });
+    try {
+      const reviewed = await ops.markEvidenceReportReviewed(params.data.id, params.data.reportId);
+      return reviewed ? { reviewed: true } : reply.code(404).send({ error: "Evidence report not found" });
+    } catch (error) {
+      request.log.error(error, "Failed to mark customer evidence report reviewed");
+      return reply.code(500).send({ error: "Unable to update evidence report" });
+    }
   });
   app.post("/api/ops/cases/:id/takeover", async (request, reply) => {
     if (!requireOpsAccess(request, reply)) return;
@@ -242,6 +334,10 @@ export function createApp(options: AppOptions) {
     if (!options.syncApiKey) return reply.code(503).send({ error: "TMS_SYNC_API_KEY is not configured" });
     const params = awbParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "Invalid AWB" });
+    const cohort = await ops.getInboxCohort(params.data.awb);
+    if (cohort === "CONTROL") {
+      return reply.code(409).send({ error: "Control-cohort shipments must remain on the existing desk workflow" });
+    }
     const existingId = await ops.findConversationIdByAwb(params.data.awb);
     if (existingId) {
       return { conversation_id: existingId, chat_url: `/chat/${existingId}`, existing: true };
@@ -279,6 +375,30 @@ export function createApp(options: AppOptions) {
       return reply.code(202).send({ accepted: true });
     } catch {
       return reply.code(400).send({ error: "Invalid NDR webhook payload" });
+    }
+  });
+  app.post("/api/webhooks/shipment-outcome", async (request, reply) => {
+    if (!checkRateLimit(request, reply, webhookLimiter)) return;
+    if (!options.deliveryOutcomeWebhookSecret) {
+      return reply.code(503).send({ error: "Shipment outcome ingestion is not configured" });
+    }
+    const provided = typeof request.headers["x-delivery-outcome-secret"] === "string"
+      ? request.headers["x-delivery-outcome-secret"]
+      : undefined;
+    if (!verifyWebhookSecret(provided, options.deliveryOutcomeWebhookSecret)) {
+      return reply.code(401).send({ error: "Invalid outcome webhook credential" });
+    }
+    const parsed = shipmentOutcomeEventSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid shipment outcome event" });
+
+    try {
+      const result = await outcomeRepository.record(parsed.data);
+      return reply.code(202).send({ accepted: true, duplicate: result === "duplicate" });
+    } catch (error) {
+      if (error instanceof OutcomeNdrNotFoundError) return reply.code(404).send({ error: "No matching NDR found" });
+      if (error instanceof OutcomeEventConflictError) return reply.code(409).send({ error: error.message });
+      request.log.error(error, "Failed to persist shipment outcome");
+      return reply.code(500).send({ error: "Unable to record shipment outcome" });
     }
   });
   app.post("/api/channels/telegram/webhook", async (request, reply) => {
@@ -360,6 +480,44 @@ export function createApp(options: AppOptions) {
       }
       request.log.error(error, "Failed to load conversation messages");
       return reply.code(500).send({ error: "Unable to load messages" });
+    }
+  });
+
+  app.get("/api/conversations/:id/evidence", async (request, reply) => {
+    if (!checkRateLimit(request, reply, publicLimiter)) return;
+    const params = conversationParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "Invalid conversation ID" });
+    try {
+      const evidence = await evaluation.shipmentEvidence(params.data.id);
+      return evidence ? evidence : reply.code(404).send({ error: "Conversation not found" });
+    } catch (error) {
+      request.log.error(error, "Failed to load shipment evidence");
+      return reply.code(500).send({ error: "Unable to load shipment evidence" });
+    }
+  });
+
+  app.post("/api/conversations/:id/evidence-reports", async (request, reply) => {
+    if (!checkRateLimit(request, reply, evidenceReportLimiter)) return;
+    const params = conversationParams.safeParse(request.params);
+    const body = evidenceReportBody.safeParse(request.body);
+    if (!params.success || !body.success) return reply.code(400).send({ error: "Invalid evidence report" });
+    if (
+      (body.data.fact_id === "courier_event" && body.data.report_type !== "MISSING") ||
+      (body.data.fact_id !== "courier_event" && body.data.report_type !== "INCORRECT")
+    ) {
+      return reply.code(400).send({ error: "Invalid evidence report" });
+    }
+    try {
+      const accepted = await evaluation.reportEvidenceIssue(params.data.id, {
+        factId: body.data.fact_id,
+        reportType: body.data.report_type
+      });
+      return accepted
+        ? reply.code(202).send({ accepted: true })
+        : reply.code(404).send({ error: "Conversation not found" });
+    } catch (error) {
+      request.log.error(error, "Failed to record customer evidence report");
+      return reply.code(500).send({ error: "Unable to record evidence report" });
     }
   });
 
