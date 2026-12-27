@@ -1,4 +1,5 @@
 import type { NdrEvent } from "../tms/types.js";
+import { randomInt } from "node:crypto";
 
 export type NdrInboxRecord = {
   awb: string;
@@ -7,6 +8,19 @@ export type NdrInboxRecord = {
   reasonCode: string;
   attemptedAt: Date;
 };
+
+export type PilotCohort = "CONTROL" | "TREATMENT" | "HISTORICAL";
+
+export function choosePilotCohort(bucket: number): Exclude<PilotCohort, "HISTORICAL"> {
+  if (!Number.isInteger(bucket) || bucket < 0 || bucket > 99) {
+    throw new Error("Pilot cohort bucket must be an integer from 0 to 99");
+  }
+  return bucket < 10 ? "CONTROL" : "TREATMENT";
+}
+
+export function drawPilotCohort(): Exclude<PilotCohort, "HISTORICAL"> {
+  return choosePilotCohort(randomInt(100));
+}
 
 /** Intentionally drops customer, address, item and courier-detail fields. */
 export function toNdrInboxRecord(event: NdrEvent): NdrInboxRecord {
